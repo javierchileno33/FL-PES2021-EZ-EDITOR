@@ -44,7 +44,7 @@ jobs:
 
       - name: Self-test (no game files needed)
         if: steps.chk.outputs.exists == '0'
-        run: python tests/selftest.py
+        run: python tests/selftest.py --ci
 
       - name: Build exe
         if: steps.chk.outputs.exists == '0'

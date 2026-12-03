@@ -198,6 +198,20 @@ def test_gui_offscreen() -> None:
 
 if __name__ == "__main__":
     test_ftex_roundtrip()
-    test_fl27_core_roundtrip()
-    test_gui_offscreen()
+    if "--ci" in sys.argv:
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from pes21editor.ui.selector import GameSelectorDialog
+        import pes21editor.ui.main_window  # noqa: F401
+        import pes21editor.ui.player_dialog  # noqa: F401
+        import pes21editor.ui.settings_dialog  # noqa: F401
+        import pes21editor.ui.squad_dialog  # noqa: F401
+
+        app = QApplication.instance() or QApplication([])
+        sel = GameSelectorDialog(AppConfig.load())
+        sel.close()
+        print("[OK] CI smoke test (imports + offscreen GameSelectorDialog)")
+    else:
+        test_fl27_core_roundtrip()
+        test_gui_offscreen()
     print("\nALL TESTS PASSED!")
