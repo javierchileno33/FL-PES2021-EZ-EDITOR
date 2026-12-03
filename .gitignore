@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Game / patch / save / key files (never commit!)
+*.cpk
+*.ftex
+*.ftexs
+*.dds
+*.bin
+EDIT00000000*
+SYSTEM00000000*
+fl_key.bin
+*.bak*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

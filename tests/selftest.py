@@ -1,0 +1,203 @@
+"""Automated verification suite for PES 2021 Editor AIo (strictly on temporary copies)."""
+
+import os
+import shutil
+import sys
+import tempfile
+
+from PIL import Image
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from pes21editor.config import AppConfig
+from pes21editor.core import ftex
+from pes21editor.core.editfile import EditFile
+from pes21editor.core.kit_preview import render_front_back
+from pes21editor.core.pesdb import PesDatabase
+from pes21editor.core.session import EditorSession
+
+
+def test_ftex_roundtrip() -> None:
+    img = Image.new("RGBA", (64, 64), (30, 144, 255, 255))
+    img.putpixel((10, 20), (255, 0, 128, 200))
+    blob = ftex.from_image(img)
+    dec = ftex.to_image(blob)
+    assert dec.size == (64, 64), dec.size
+    assert dec.getpixel((0, 0)) == (30, 144, 255, 255)
+    assert dec.getpixel((10, 20)) == (255, 0, 128, 200)
+    print("[OK] FTEX round-trip")
+
+
+def test_fl27_core_roundtrip() -> None:
+    cfg = AppConfig.load()
+    prof = cfg.get_profile("fl2027")
+    assert prof.is_configured(), "FL 2027 not detected"
+
+    tmp = tempfile.mkdtemp(prefix="pes21editor_test_")
+    try:
+        sess = EditorSession(prof)
+        db = sess.db
+        assert len(db.teams) > 500
+        assert len(db.players) > 10000
+        assert len(db.competitions) > 20
+
+        # Verify leagues & confederations are cleanly classified and never Korean
+        assert db.competitions[23].is_league and "Liga" in db.competitions[23].display_name("es")
+        assert db.competitions[22].is_league and "Liga" in db.competitions[22].display_name("es")
+        assert db.competitions[15].is_league is False  # FA Cup is a cup, not a league
+        assert db.team_comp.get(101) == 9  # Arsenal -> Premier League (not Champions League/FA Cup)
+        assert db.competitions[28].is_national_group
+        assert "Europa" in db.competitions[28].display_name("es")
+        assert "Europe" in db.competitions[28].display_name("en")
+        print("[OK] League classification & ES/EN confederation names (zero Korean)")
+
+        # Verify Arsenal Starting XI has real lineup (1 GK at slot 0, defenders, mids, forwards — not 3 GKs!)
+        ars_xi = db.team_squads[101][:11]
+        ars_pos = [db.players[a.player_id].pos_str for a in ars_xi]
+        assert ars_pos[0] == "GK", ars_pos
+        assert ars_pos.count("GK") == 1, ars_pos
+        assert ars_xi[0].shirt_num == 1, ars_xi[0].shirt_num
+        print("[OK] Real Game Plan Starting XI & shirt numbers verified:", ars_pos)
+
+        # 1. Edit team + player + squad + league swap -> write to temp livecpk
+        tid = 101 if 101 in db.teams else next(iter(db.teams))
+        other_tid = 108 if 108 in db.teams and 108 != tid else next(t for t in db.teams if t != tid)
+        t = db.teams[tid]
+        t.name = "Test FC 2027"
+        t.short_name = "TST"
+        t.stadium_id = 7
+        sess.mark_team_modified(tid)
+
+        squad = db.team_squads[tid]
+        pid = squad[0].player_id
+        p = db.players[pid]
+        p.name = "Jugador Prueba"
+        p.shirt_name = "PRUEBA"
+        p.age = 24
+        p.abil[0] = 95
+        p.skill[0] = not p.skill[0]
+        want_skill0 = p.skill[0]
+        sess.mark_player_modified(pid)
+
+        db.set_shirt_number(tid, pid, 77)
+        sess.mark_squad_modified(tid)
+        db.swap_clubs(tid, other_tid)
+
+        # Modify formation coordinates & role for slot 10 (CF -> SS, depth=41, width=55)
+        fslots = sess.team_formation(tid, 0)
+        fslots[10].role = 11  # SS
+        fslots[10].depth = 41
+        fslots[10].width = 55
+        sess.update_formation(tid, 0, fslots)
+
+        out_live = os.path.join(tmp, "livecpk_out")
+        written = sess.save_livecpk(out_root=out_live, register_sider=False)
+        assert len(written) == 5, written
+
+        # Copy non-written tables (Country, Competition, etc.) into temp pesdb and reload
+        out_pesdb = os.path.join(out_live, "common", "etc", "pesdb")
+        for tbl in ("Country", "Competition", "CompetitionRegulation", "Stadium", "Tactics"):
+            dst = os.path.join(out_pesdb, f"{tbl}.bin")
+            if not os.path.exists(dst):
+                raw_tbl = sess.game_files.read(f"common/etc/pesdb/{tbl}.bin")
+                if raw_tbl:
+                    with open(dst, "wb") as fh:
+                        fh.write(raw_tbl)
+
+        db2 = PesDatabase(out_pesdb)
+        assert db2.teams[tid].name == "Test FC 2027"
+        assert db2.teams[tid].short_name == "TST"
+        assert db2.teams[tid].stadium_id == 7
+        assert db2.players[pid].name == "Jugador Prueba"
+        assert db2.players[pid].shirt_name == "PRUEBA"
+        assert db2.players[pid].age == 24
+        assert db2.players[pid].abil[0] == 95
+        assert db2.players[pid].skill[0] == want_skill0
+        assert any(a.player_id == pid and a.shirt_num == 77 for a in db2.team_squads[tid])
+        f2 = db2.team_formation(tid, 0)
+        assert f2[10].role == 11 and f2[10].depth == 41 and f2[10].width == 55
+        print("[OK] pesdb livecpk round-trip (Team, Player, PlayerAssignment, CompetitionEntry, TacticsFormation)")
+
+        # 2. EDIT00000000 round-trip on temp copy
+        if sess.edit_file is not None:
+            tmp_edit = os.path.join(tmp, "EDIT00000000")
+            shutil.copy2(prof.edit_file, tmp_edit)
+            orig_size = os.path.getsize(tmp_edit)
+            saved_edit = sess.save_edit_file(dst_path=tmp_edit)
+            assert os.path.getsize(saved_edit) == orig_size
+            with open(prof.key_file, "rb") as fh:
+                key_blob = fh.read()
+            ef2 = EditFile(saved_edit, key_blob)
+            assert pid in ef2.players
+            assert ef2.players[pid].name == "Jugador Prueba"
+            assert ef2.players[pid].abil[0] == 95
+            if tid in ef2.teams:
+                assert ef2.teams[tid][0] == "Test FC 2027"
+            if tid in ef2.gp_formations:
+                gp_f = ef2.gp_formations[tid][0]
+                assert gp_f[10].role == 11 and gp_f[10].depth == 41 and gp_f[10].width == 55
+            print("[OK] EDIT00000000 decrypt -> edit -> re-encrypt round-trip (including Game Plan)")
+
+        # 3. Crest & Kit export + replace to temp livecpk
+        crest = sess.game_files.read_crest(tid)
+        assert crest and len(crest) > 100
+        kits = sess.kits.list_kits(tid)
+        assert len(kits) > 0
+        kit_img = sess.kits.load_image(kits[0])
+        card = render_front_back(kit_img, "es")
+        assert card.size == (680, 476)
+        png_out = os.path.join(tmp, "kit.png")
+        sess.kits.export_png(kits[0], png_out)
+        assert os.path.isfile(png_out)
+        sess.kits.output_livecpk_dir = out_live
+        replaced = sess.kits.replace_texture_from_png(kits[0], png_out)
+        assert os.path.isfile(replaced)
+        dec_kit = ftex.to_image(open(replaced, "rb").read())
+        assert dec_kit.size[0] >= 512
+        print("[OK] Crest + Kit 2D Front/Back render + export & FTEX replace")
+
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_gui_offscreen() -> None:
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication
+    from pes21editor.ui.main_window import MainWindow
+    from pes21editor.ui.player_dialog import PlayerDialog
+    from pes21editor.ui.selector import GameSelectorDialog
+    from pes21editor.ui.settings_dialog import SettingsDialog
+    from pes21editor.ui.squad_dialog import SquadDialog
+
+    app = QApplication.instance() or QApplication([])
+    cfg = AppConfig.load()
+    prof = cfg.get_profile("fl2027")
+    sess = EditorSession(prof)
+
+    sel = GameSelectorDialog(cfg)
+    sel.close()
+
+    win = MainWindow(cfg, sess)
+    tid = 101 if 101 in sess.db.teams else next(iter(sess.db.teams))
+    sq = SquadDialog(sess, tid, win)
+    sq.close()
+
+    pid = sess.db.team_squads[tid][0].player_id
+    pd = PlayerDialog(sess, sess.db.players[pid], win)
+    pd.close()
+
+    sd = SettingsDialog(cfg, prof, win)
+    sd.close()
+
+    win.kits_tab.select_team(tid)
+    win.close()
+    print("[OK] PySide6 offscreen GUI instantiation (Selector, MainWindow, Squad, Player, Settings, Kits)")
+
+
+if __name__ == "__main__":
+    test_ftex_roundtrip()
+    test_fl27_core_roundtrip()
+    test_gui_offscreen()
+    print("\nALL TESTS PASSED!")

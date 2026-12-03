@@ -1,0 +1,208 @@
+"""Unified EditorSession: loads GameFiles + PesDatabase + optional EDIT00000000 overlay, saves safely."""
+
+import os
+
+from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
+from . import backup
+from .editfile import EditFile
+from .gamefiles import GameFiles
+from .kits import KitsManager
+from .pesdb import PesDatabase
+
+
+def ensure_sider_livecpk_root(sider_dir: str, folder_name: str, backup_root: str | None = None) -> bool:
+    """Ensure `cpk.root = ".\\livecpk\\<folder_name>"` is registered first in sider.ini.
+
+    Returns True if sider.ini was updated, False if already present or sider.ini does not exist.
+    """
+    if not sider_dir:
+        return False
+    ini_path = os.path.join(sider_dir, "sider.ini")
+    if not os.path.isfile(ini_path):
+        return False
+    target_line = f'cpk.root = ".\\livecpk\\{folder_name}"'
+    with open(ini_path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+    for line in lines:
+        s = line.strip()
+        if not s.startswith(";") and folder_name.lower() in s.lower() and "cpk.root" in s.lower():
+            return False
+
+    backup.make_backup(ini_path, backup_root)
+    insert_idx = None
+    for i, line in enumerate(lines):
+        if line.strip().lower().startswith("cpk.root"):
+            insert_idx = i
+            break
+    if insert_idx is None:
+        for i, line in enumerate(lines):
+            if line.strip().lower().startswith("livecpk.enabled"):
+                insert_idx = i + 1
+                break
+    if insert_idx is None:
+        lines.append("\n" + target_line + "\n")
+    else:
+        lines.insert(insert_idx, target_line + "\n")
+    with open(ini_path, "w", encoding="utf-8") as fh:
+        fh.writelines(lines)
+    return True
+
+
+class EditorSession:
+    """Holds the active game's virtual FS, database, EDIT00000000 overlay, and kits manager."""
+
+    def __init__(self, profile: GameProfile):
+        self.profile = profile
+        toc_cache = os.path.join(CACHE_DIR, f"toc_{profile.game_id}")
+        self.game_files = GameFiles(profile.game_dir, profile.sider_dir, cache_dir=toc_cache)
+
+        # Load pesdb from explicit pesdb_dir if valid, otherwise directly from GameFiles (livecpk -> CPK)
+        if profile.pesdb_dir and os.path.isfile(os.path.join(profile.pesdb_dir, "Team.bin")):
+            self.db = PesDatabase(profile.pesdb_dir)
+        else:
+            self.db = PesDatabase(self.game_files)
+
+        self.edit_file: EditFile | None = None
+        self.edit_error: str = ""
+        self._try_load_edit_overlay()
+
+        self.kits = KitsManager(
+            self.game_files,
+            sider_dir=profile.sider_dir,
+            output_livecpk_dir=profile.output_livecpk_dir(),
+        )
+        self.modified_players: set[int] = set()
+        self.modified_teams: set[int] = set()
+        self.modified_squads: set[int] = set()
+        self.modified_tactics: set[tuple[int, int]] = set()  # (team_id, variant)
+
+    def _try_load_edit_overlay(self) -> None:
+        ef_path = self.profile.edit_file
+        kf_path = self.profile.key_file
+        if not ef_path or not os.path.isfile(ef_path) or not kf_path or not os.path.isfile(kf_path):
+            for tid in list(self.db.team_squads.keys()):
+                self.db.team_squads[tid] = self.db.order_squad_best_eleven(tid)
+            return
+        try:
+            with open(kf_path, "rb") as fh:
+                key_blob = fh.read()
+            ef = EditFile(ef_path, key_blob)
+            self.edit_file = ef
+            # Apply edited players & team names from EDIT00000000 over base pesdb
+            for pid, prec in ef.players.items():
+                if pid in self.db.players:
+                    self.db.players[pid] = prec
+            for tid, (tname, tshort) in ef.teams.items():
+                if tid in self.db.teams and tname:
+                    self.db.teams[tid].name = tname
+                    if tshort:
+                        self.db.teams[tid].short_name = tshort
+            # Reorder every team's squad to match the real EDIT00000000 Game Plan Starting XI
+            for tid in list(self.db.team_squads.keys()):
+                ordered = ef.ordered_squad(tid)
+                if not ordered:
+                    continue
+                by_pid = {a.player_id: a for a in self.db.team_squads[tid]}
+                new_squad = []
+                seen = set()
+                for pid, num in ordered:
+                    a = by_pid.get(pid)
+                    if a is not None and pid not in seen:
+                        if num:
+                            a.shirt_num = num
+                        new_squad.append(a)
+                        seen.add(pid)
+                for a in self.db.team_squads[tid]:
+                    if a.player_id not in seen:
+                        new_squad.append(a)
+                for idx, a in enumerate(new_squad):
+                    a.order = idx
+                self.db.team_squads[tid] = new_squad
+        except Exception as exc:
+            self.edit_error = str(exc)
+            self.edit_file = None
+            # Fallback: order squads with best-eleven matching when EDIT00000000 isn't available
+            for tid in list(self.db.team_squads.keys()):
+                self.db.team_squads[tid] = self.db.order_squad_best_eleven(tid)
+
+    def team_formation(self, team_id: int, variant: int = 0):
+        """Return the 11 FormationSlots from EDIT00000000 Game Plan if present, else TacticsFormation.bin."""
+        if self.edit_file is not None and team_id in self.edit_file.gp_formations:
+            vlist = self.edit_file.gp_formations[team_id]
+            if vlist and len(vlist[variant % len(vlist)]) == 11:
+                return vlist[variant % len(vlist)]
+        return self.db.team_formation(team_id, variant)
+
+    @property
+    def is_dirty(self) -> bool:
+        return bool(
+            self.db.dirty_tables
+            or self.modified_players
+            or self.modified_teams
+            or self.modified_squads
+            or self.modified_tactics
+        )
+
+    def update_formation(self, team_id: int, variant: int, slots) -> None:
+        self.db.set_team_formation(team_id, variant, slots)
+        if self.edit_file is not None and team_id in self.edit_file.gp_formations:
+            self.edit_file.put_gameplan_formation(team_id, variant, slots)
+        self.modified_tactics.add((team_id, variant % 3))
+
+    def mark_player_modified(self, player_id: int) -> None:
+        self.db.mark_player_dirty(player_id)
+        self.modified_players.add(player_id)
+
+    def mark_team_modified(self, team_id: int) -> None:
+        self.db.mark_team_dirty(team_id)
+        self.modified_teams.add(team_id)
+
+    def mark_squad_modified(self, team_id: int) -> None:
+        self.db.dirty_tables.add("PlayerAssignment")
+        self.modified_squads.add(team_id)
+
+    def save_livecpk(self, out_root: str | None = None, register_sider: bool = True) -> list[str]:
+        target_root = out_root or self.profile.output_livecpk_dir()
+        if not target_root:
+            raise ValueError("No output livecpk folder configured")
+        bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
+        pesdb_dir = os.path.join(target_root, "common", "etc", "pesdb")
+        for tbl in self.db.dirty_tables:
+            existing = os.path.join(pesdb_dir, f"{tbl}.bin")
+            if os.path.isfile(existing):
+                backup.make_backup(existing, bdir)
+        written = self.db.write_livecpk(target_root)
+        if register_sider and self.profile.sider_dir and out_root is None:
+            ensure_sider_livecpk_root(self.profile.sider_dir, self.profile.output_livecpk_name, bdir)
+        self.db.dirty_tables.clear()
+        return written
+
+    def save_edit_file(self, dst_path: str | None = None) -> str:
+        if self.edit_file is None:
+            raise ValueError("EDIT00000000 is not loaded (missing file or fl_key.bin)")
+        target = dst_path or self.edit_file.path
+        bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
+        if os.path.isfile(target):
+            backup.make_backup(target, bdir)
+
+        for pid in self.modified_players:
+            p = self.db.players.get(pid)
+            if p is not None:
+                self.edit_file.put_player(p)
+        for tid in self.modified_teams:
+            t = self.db.teams.get(tid)
+            if t is not None:
+                self.edit_file.put_team_name(tid, t.name, t.short_name)
+        for tid in self.modified_squads:
+            squad = [(a.player_id, a.shirt_num) for a in self.db.team_squads.get(tid, [])]
+            self.edit_file.put_squad(tid, squad)
+        for tid, var in self.modified_tactics:
+            slots = self.team_formation(tid, var)
+            self.edit_file.put_gameplan_formation(tid, var, slots)
+
+        saved = self.edit_file.save(target)
+        self.modified_players.clear()
+        self.modified_teams.clear()
+        self.modified_squads.clear()
+        self.modified_tactics.clear()
+        return saved
