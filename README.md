@@ -4,6 +4,9 @@ Editor todo-en-uno para **SP Football Life 2027** (y preparado para **SP Footbal
 
 Documentación técnica y hallazgos de ingeniería inversa en: [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO).
 
+## Descarga / Download
+Descarga el ejecutable listo para usar (`PES2021.Editor.AIo.<ver>.exe`) desde la sección **[Releases](https://github.com/javierchileno33/FL-2027-PES-2021--MEGA-EDITOR/releases/latest)** (no requiere instalación).
+
 ## Características (v0.1.5 — SP Football Life 2027)
 - **Selector inicial de juego**: elige al abrir entre **SP Football Life 2027**, **SP Football Life 2026** o **eFootball PES 2021** (Fase 2), cada uno con sus propias carpetas, caché y respaldos.
 - **Integración directa con FL Mod Studio y Sider**: lee en vivo respetando la prioridad de `sider.ini` (`livecpk` → `download/*.cpk` → `Data/*.cpk`), detectando mundos construidos, ligas nuevas, escudos actualizados y kits mapeados en `content/kits/map.txt`. Atajo **`F5`** para recargar al instante.
