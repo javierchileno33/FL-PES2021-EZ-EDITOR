@@ -36,7 +36,7 @@ class GameProfile:
 
 @dataclass
 class AppConfig:
-    language: str = "es"
+    language: str = "en"
     last_game: str = "fl2027"
     profiles: dict = field(default_factory=dict)
 
@@ -71,7 +71,7 @@ class AppConfig:
             try:
                 with open(SETTINGS_PATH, encoding="utf-8") as fh:
                     raw = json.load(fh)
-                cfg.language = raw.get("language", "es")
+                cfg.language = raw.get("language", "en")
                 cfg.last_game = raw.get("last_game", "fl2027")
                 for gid, pdata in raw.get("profiles", {}).items():
                     if isinstance(pdata, dict):

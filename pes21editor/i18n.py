@@ -279,7 +279,7 @@ STRINGS = {
     },
 }
 
-_current_lang = "es"
+_current_lang = "en"
 
 
 def set_language(lang: str) -> None:
@@ -293,8 +293,8 @@ def get_language() -> str:
 
 
 def tr(key: str, **kwargs) -> str:
-    table = STRINGS.get(_current_lang, STRINGS["es"])
-    text = table.get(key, STRINGS["es"].get(key, key))
+    table = STRINGS.get(_current_lang, STRINGS["en"])
+    text = table.get(key, STRINGS["en"].get(key, key))
     if kwargs:
         try:
             return text.format(**kwargs)
