@@ -1,4 +1,4 @@
-# FL 2027 / PES 2021 Mega Editor (PES 2021 Editor AIo)
+# Football Life / PES 2021 Mega Editor (PES 2021 Editor AIo)
 
 All-in-One editor for **SP Football Life 2027**, **SP Football Life 2026**, and **eFootball PES 2021**, inspired by **PES Editor AIo (PES 6)** and built on the technical foundations of **FL Mod Studio** ([Matozanato/FootballLife-new-leagues](https://github.com/Matozanato/FootballLife-new-leagues)) and **blue41 PES2021 Mod Studio** ([LimaDiogenes/blue41_PES2021_MOD_STUDIO](https://github.com/LimaDiogenes/blue41_PES2021_MOD_STUDIO)).
 
