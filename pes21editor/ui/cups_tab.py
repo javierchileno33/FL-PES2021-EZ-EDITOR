@@ -141,8 +141,12 @@ class CupsTab(QWidget):
 
         splitter.addWidget(right)
         splitter.setSizes([310, 980])
+        self._initialized = False
 
-        self._fill_cups()
+    def ensure_loaded(self) -> None:
+        if not self._initialized:
+            self._initialized = True
+            self._fill_cups()
 
     def _fill_cups(self) -> None:
         self.lst_cups.clear()
@@ -301,4 +305,5 @@ class CupsTab(QWidget):
             self.data_changed.emit()
 
     def refresh(self) -> None:
+        self._initialized = True
         self._fill_cups()

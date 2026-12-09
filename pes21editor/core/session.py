@@ -80,8 +80,7 @@ class EditorSession:
         ef_path = self.profile.edit_file
         kf_path = self.profile.key_file
         if not ef_path or not os.path.isfile(ef_path) or not kf_path or not os.path.isfile(kf_path):
-            for tid in list(self.db.team_squads.keys()):
-                self.db.team_squads[tid] = self.db.order_squad_best_eleven(tid)
+            self.db.lazy_best_eleven = True
             return
         try:
             with open(kf_path, "rb") as fh:
@@ -121,9 +120,8 @@ class EditorSession:
         except Exception as exc:
             self.edit_error = str(exc)
             self.edit_file = None
-            # Fallback: order squads with best-eleven matching when EDIT00000000 isn't available
-            for tid in list(self.db.team_squads.keys()):
-                self.db.team_squads[tid] = self.db.order_squad_best_eleven(tid)
+            # Fallback: lazily order squads with best-eleven matching when EDIT00000000 isn't available
+            self.db.lazy_best_eleven = True
 
     def team_formation(self, team_id: int, variant: int = 0):
         """Return the 11 FormationSlots from EDIT00000000 Game Plan if present, else TacticsFormation.bin."""

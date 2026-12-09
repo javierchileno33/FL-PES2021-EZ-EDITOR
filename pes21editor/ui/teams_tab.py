@@ -325,6 +325,7 @@ class TeamsTab(QWidget):
 
     def _fill_list(self) -> None:
         self._refilling = True
+        self.lst.setUpdatesEnabled(False)
         self.lst.clear()
         self._team_items.clear()
         q = self.ed_search.text().strip().lower()
@@ -402,6 +403,7 @@ class TeamsTab(QWidget):
                     break
         elif self._current_tid is not None and self._current_tid in self._team_items:
             self.lst.setCurrentItem(self._team_items[self._current_tid])
+        self.lst.setUpdatesEnabled(True)
         self._refilling = False
 
     def _start_crest_loader(self) -> None:

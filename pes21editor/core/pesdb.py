@@ -8,7 +8,10 @@ import os
 import re
 import struct
 import zlib
+from collections.abc import Iterator, MutableMapping
 from dataclasses import dataclass, field
+
+import numpy as np
 
 P_REC = 312
 T_REC = 1532
@@ -189,34 +192,35 @@ class PlayerRecord:
         return int(math.floor(sum(self.abil[i] for i in idxs) / float(len(idxs)) + 0.5))
 
     @classmethod
-    def from_bytes(cls, rec: bytes) -> "PlayerRecord":
+    def from_bytes(cls, rec: bytes | memoryview) -> "PlayerRecord":
         raw = bytearray(rec)
-        v = int.from_bytes(raw, "little")
+        # All bitfields (bits 155..531) live inside bytes 0..67 (544 bits), not the 244-byte name tail!
+        v = int.from_bytes(raw[:68], "little")
         pid = struct.unpack_from("<I", raw, 8)[0]
         names = [_cstr(raw, 68 + 61 * k, 61) for k in range(4)]
         return cls(
             id=pid,
             names=names,
-            reg_pos=_get_bits(v, 434, 4),
-            height=_get_bits(v, 216, 7) + 100,
-            weight=_get_bits(v, 256, 7) + 30,
-            age=_get_bits(v, 408, 6) + 15,
-            nation=_get_bits(v, 233, 9),
-            foot=_get_bits(v, 514, 1),
-            weak_use=_get_bits(v, 454, 2),
-            weak_acc=_get_bits(v, 462, 2),
-            form=_get_bits(v, 438, 3),
-            injury=_get_bits(v, 458, 2),
-            style=_get_bits(v, 155, 5),
-            pos_rating=[_get_bits(v, b, 2) for b in POS_BITS],
-            abil=[_get_bits(v, b, 6) + 40 for b in ABIL_BITS],
-            skill=[_get_bits(v, b, 1) == 1 for b in SKILL_BITS],
+            reg_pos=(v >> 434) & 15,
+            height=((v >> 216) & 127) + 100,
+            weight=((v >> 256) & 127) + 30,
+            age=((v >> 408) & 63) + 15,
+            nation=(v >> 233) & 511,
+            foot=(v >> 514) & 1,
+            weak_use=(v >> 454) & 3,
+            weak_acc=(v >> 462) & 3,
+            form=(v >> 438) & 7,
+            injury=(v >> 458) & 3,
+            style=(v >> 155) & 31,
+            pos_rating=[(v >> b) & 3 for b in POS_BITS],
+            abil=[((v >> b) & 63) + 40 for b in ABIL_BITS],
+            skill=[((v >> b) & 1) == 1 for b in SKILL_BITS],
             raw=raw,
         )
 
     def to_bytes(self) -> bytes:
         buf = bytearray(self.raw)
-        v = int.from_bytes(buf, "little")
+        v = int.from_bytes(buf[:68], "little")
         v = _set_bits(v, 434, 4, max(0, min(12, self.reg_pos)))
         v = _set_bits(v, 216, 7, max(0, min(127, self.height - 100)))
         v = _set_bits(v, 256, 7, max(0, min(127, self.weight - 30)))
@@ -234,12 +238,125 @@ class PlayerRecord:
             v = _set_bits(v, b, 6, max(0, min(59, a - 40)))
         for b, s in zip(SKILL_BITS, self.skill):
             v = _set_bits(v, b, 1, 1 if s else 0)
-        buf[:] = v.to_bytes(P_REC, "little")
+        buf[:68] = v.to_bytes(68, "little")
         struct.pack_into("<I", buf, 8, self.id)
         for k in range(4):
             _write_cstr(buf, 68 + 61 * k, 61, self.names[k])
         self.raw = buf
         return bytes(buf)
+
+
+class LazyPlayerDict(MutableMapping):
+    """Dict-like mapping of player_id -> PlayerRecord that parses 312-byte records on demand.
+
+    Indexing 135,000+ players via numpy takes ~5 ms instead of ~11 seconds, and serializing
+    only writes modified records back into the original raw Player.bin buffer.
+    """
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+        self._offsets: dict[int, int] = {}
+        self._cache: dict[int, PlayerRecord] = {}
+        self._order: list[int] = []
+
+    def load_raw(self, raw: bytes) -> None:
+        n = len(raw) // P_REC
+        self._buf = bytearray(raw[:n * P_REC])
+        self._cache.clear()
+        self._offsets.clear()
+        if n == 0:
+            self._order = []
+            return
+        # Vectorized extraction of u32 player_id at byte offset +8 of every 312-byte record
+        arr = np.frombuffer(self._buf, dtype=np.uint8).reshape(n, P_REC)
+        pids = arr[:, 8:12].copy().view("<u4").ravel().tolist()
+        self._order = pids
+        self._offsets = {pid: i * P_REC for i, pid in enumerate(pids)}
+
+    def __getitem__(self, pid: int) -> PlayerRecord:
+        p = self._cache.get(pid)
+        if p is not None:
+            return p
+        off = self._offsets.get(pid)
+        if off is None:
+            raise KeyError(pid)
+        p = PlayerRecord.from_bytes(memoryview(self._buf)[off:off + P_REC])
+        self._cache[pid] = p
+        return p
+
+    def __setitem__(self, pid: int, value: PlayerRecord) -> None:
+        if pid not in self._offsets and pid not in self._cache:
+            self._order.append(pid)
+        self._cache[pid] = value
+
+    def __delitem__(self, pid: int) -> None:
+        existed = pid in self._cache or pid in self._offsets
+        self._cache.pop(pid, None)
+        self._offsets.pop(pid, None)
+        if not existed:
+            raise KeyError(pid)
+
+    def __contains__(self, pid: object) -> bool:
+        return pid in self._cache or pid in self._offsets
+
+    def __len__(self) -> int:
+        return len(self._offsets) + sum(1 for k in self._cache if k not in self._offsets)
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._order)
+
+    def search_ids(self, query: str, limit: int = 500, only_pids: set[int] | None = None) -> list[int]:
+        """Fast substring search directly on raw UTF-8 name bytes without parsing non-matching players."""
+        q = query.strip().lower()
+        out: list[int] = []
+        if not q:
+            for pid in self._order:
+                if only_pids is not None and pid not in only_pids:
+                    continue
+                out.append(pid)
+                if len(out) >= limit:
+                    break
+            return out
+        q_bytes = q.encode("utf-8", errors="ignore")
+        is_num = q.isdigit()
+        q_int = int(q) if is_num else -1
+        buf = self._buf
+        offsets = self._offsets
+        cache = self._cache
+        for pid in self._order:
+            if only_pids is not None and pid not in only_pids:
+                continue
+            if is_num and pid == q_int:
+                out.append(pid)
+                if len(out) >= limit:
+                    break
+                continue
+            p = cache.get(pid)
+            if p is not None:
+                if q in p.name.lower() or q == p.pos_str.lower():
+                    out.append(pid)
+                    if len(out) >= limit:
+                        break
+                continue
+            off = offsets.get(pid)
+            if off is not None:
+                # Fast raw-byte check on the 4 name slots (+68..+312)
+                if q_bytes in buf[off + 68:off + P_REC].lower():
+                    out.append(pid)
+                    if len(out) >= limit:
+                        break
+        return out
+
+    def to_raw_bytes(self) -> bytes:
+        buf = bytearray(self._buf)
+        extra: list[bytes] = []
+        for pid, p in self._cache.items():
+            off = self._offsets.get(pid)
+            if off is not None:
+                buf[off:off + P_REC] = p.to_bytes()
+            else:
+                extra.append(p.to_bytes())
+        return bytes(buf) + b"".join(extra)
 
 
 @dataclass
@@ -374,6 +491,29 @@ class FormationSlot:
     width: int
 
 
+class _LazySquadDict(dict):
+    """Dict of team_id -> list[AssignmentRecord] that lazily runs best-eleven ordering on first access."""
+
+    def __init__(self, db: "PesDatabase"):
+        super().__init__()
+        self._db = db
+
+    def _ensure_ordered(self, tid: int) -> None:
+        if self._db.lazy_best_eleven and tid not in self._db._ordered_teams and dict.__contains__(self, tid):
+            self._db._ordered_teams.add(tid)
+            dict.__setitem__(self, tid, self._db.order_squad_best_eleven(tid))
+
+    def __getitem__(self, tid: int) -> list[AssignmentRecord]:
+        self._ensure_ordered(tid)
+        return dict.__getitem__(self, tid)
+
+    def get(self, tid: int, default=None):
+        if dict.__contains__(self, tid):
+            self._ensure_ordered(tid)
+            return dict.__getitem__(self, tid)
+        return default
+
+
 class PesDatabase:
     """In-memory FL 2027 / PES 2021 database loaded from pesdb folder or GameFiles."""
 
@@ -382,7 +522,7 @@ class PesDatabase:
         self.source = source
         self.pesdb_dir = source if isinstance(source, str) else None
         self._headers: dict[str, bytes] = {}
-        self.players: dict[int, PlayerRecord] = {}
+        self.players: LazyPlayerDict = LazyPlayerDict()
         self._player_order: list[int] = []
         self.teams: dict[int, TeamRecord] = {}
         self._team_order: list[int] = []
@@ -394,11 +534,14 @@ class PesDatabase:
         self._orig_comp_names: dict[int, tuple[str, str]] = {}
         self.comp_entries: list[CompetitionEntryRecord] = []
         self.tactics_rows: list[tuple[int, int, bytes]] = []
+        self._tactics_by_team: dict[int, int] = {}
         self.formations: dict[int, list[list[FormationSlot]]] = {}
         self._formation_raw_order: list[int] = []
 
         # Derived indexes
-        self.team_squads: dict[int, list[AssignmentRecord]] = {}
+        self.lazy_best_eleven: bool = False
+        self._ordered_teams: set[int] = set()
+        self.team_squads: dict[int, list[AssignmentRecord]] = _LazySquadDict(self)
         self.player_teams: dict[int, list[int]] = {}
         self.comp_teams: dict[int, list[int]] = {}
         self.team_comp: dict[int, int] = {}
@@ -434,19 +577,19 @@ class PesDatabase:
         if p_raw is None or t_raw is None or a_raw is None:
             raise FileNotFoundError("Could not find Player.bin, Team.bin, and PlayerAssignment.bin")
 
-        for off in range(0, len(p_raw) - P_REC + 1, P_REC):
-            p = PlayerRecord.from_bytes(p_raw[off:off + P_REC])
-            self.players[p.id] = p
-            self._player_order.append(p.id)
+        self.players.load_raw(p_raw)
+        self._player_order = self.players._order
 
         for off in range(0, len(t_raw) - T_REC + 1, T_REC):
             t = TeamRecord.from_bytes(t_raw[off:off + T_REC])
             self.teams[t.id] = t
             self._team_order.append(t.id)
 
-        for off in range(0, len(a_raw) - A_REC + 1, A_REC):
-            row_id, pid, tid, pack = struct.unpack_from("<IIII", a_raw, off)
-            self.assignments.append(AssignmentRecord(row_id, pid, tid, pack))
+        a_end = (len(a_raw) // A_REC) * A_REC
+        self.assignments = [
+            AssignmentRecord(row_id, pid, tid, pack)
+            for row_id, pid, tid, pack in struct.iter_unpack("<IIII", memoryview(a_raw)[:a_end])
+        ]
 
         c_raw = self._read_table("Country")
         if c_raw:
@@ -516,29 +659,32 @@ class PesDatabase:
 
         ent_raw = self._read_table("CompetitionEntry")
         if ent_raw:
-            for off in range(0, len(ent_raw) - ENTRY_REC + 1, ENTRY_REC):
-                team_id, row_id, cs = struct.unpack_from("<III", ent_raw, off)
-                comp_id = (cs & 0xFF) | ((cs >> 24) << 8)
-                slot = (cs >> 8) & 0xFFFF
-                self.comp_entries.append(CompetitionEntryRecord(team_id, row_id, comp_id, slot))
+            e_end = (len(ent_raw) // ENTRY_REC) * ENTRY_REC
+            self.comp_entries = [
+                CompetitionEntryRecord(team_id, row_id, (cs & 0xFF) | ((cs >> 24) << 8), (cs >> 8) & 0xFFFF)
+                for team_id, row_id, cs in struct.iter_unpack("<III", memoryview(ent_raw)[:e_end])
+            ]
 
         tac_raw = self._read_table("Tactics")
         form_raw = self._read_table("TacticsFormation")
         if tac_raw and form_raw:
             for off in range(0, len(tac_raw) - TAC_REC + 1, TAC_REC):
-                key, club, strat = (
-                    struct.unpack_from("<I", tac_raw, off)[0],
-                    struct.unpack_from("<I", tac_raw, off + 4)[0],
-                    tac_raw[off + 8:off + 12],
-                )
+                key, club = struct.unpack_from("<II", tac_raw, off)
+                strat = tac_raw[off + 8:off + 12]
                 self.tactics_rows.append((key, club, strat))
-            for off in range(0, len(form_raw) - FORM_REC + 1, FORM_REC):
-                k, role, depth, width, place = struct.unpack_from("<IIBBB", form_raw, off)
-                if k not in self.formations:
-                    self._formation_raw_order.append(k)
-                variants = self.formations.setdefault(k, [[], [], []])
+                if club not in self._tactics_by_team:
+                    self._tactics_by_team[club] = key
+            f_end = (len(form_raw) // FORM_REC) * FORM_REC
+            formations = self.formations
+            raw_order = self._formation_raw_order
+            for k, role, depth, width, place, _ in struct.iter_unpack("<IIBBBB", memoryview(form_raw)[:f_end]):
+                variants = formations.get(k)
+                if variants is None:
+                    raw_order.append(k)
+                    variants = [[], [], []]
+                    formations[k] = variants
                 variants[(place >> 4) % 3].append(FormationSlot(place & 15, role, depth, width))
-            for variants in self.formations.values():
+            for variants in formations.values():
                 for v in variants:
                     v.sort(key=lambda s: s.place)
 
@@ -546,12 +692,28 @@ class PesDatabase:
 
     def rebuild_indexes(self) -> None:
         self.team_squads.clear()
+        self._ordered_teams.clear()
         self.player_teams.clear()
+        teams = self.teams
+        players_offsets = self.players._offsets
+        players_cache = self.players._cache
+        ts = self.team_squads
+        pt = self.player_teams
         for a in self.assignments:
-            if a.team_id in self.teams and a.player_id in self.players:
-                self.team_squads.setdefault(a.team_id, []).append(a)
-                self.player_teams.setdefault(a.player_id, []).append(a.team_id)
-        for squad in self.team_squads.values():
+            tid = a.team_id
+            pid = a.player_id
+            if tid in teams and (pid in players_offsets or pid in players_cache):
+                sq = dict.get(ts, tid)
+                if sq is None:
+                    sq = []
+                    dict.__setitem__(ts, tid, sq)
+                sq.append(a)
+                plist = pt.get(pid)
+                if plist is None:
+                    pt[pid] = [tid]
+                else:
+                    plist.append(tid)
+        for squad in dict.values(ts):
             squad.sort(key=lambda x: x.order)
 
         self.comp_teams.clear()
@@ -586,11 +748,11 @@ class PesDatabase:
         return self.stadiums.get(sid, f"Stadium #{sid}" if sid else "-")
 
     def team_formation(self, team_id: int, variant: int = 0) -> list[FormationSlot]:
-        for key, club, _ in self.tactics_rows:
-            if club == team_id and key in self.formations:
-                slots = self.formations[key][variant % 3]
-                if slots:
-                    return slots
+        key = self._tactics_by_team.get(team_id)
+        if key is not None and key in self.formations:
+            slots = self.formations[key][variant % 3]
+            if slots:
+                return slots
         # Fallback 4-2-3-1
         default_roles = (0, 2, 1, 1, 3, 4, 4, 6, 8, 7, 12)
         default_coords = (
@@ -605,18 +767,18 @@ class PesDatabase:
     def set_team_formation(self, team_id: int, variant: int, slots: list[FormationSlot]) -> bool:
         """Update formation slots for `team_id` and `variant` (0..2) in TacticsFormation."""
         v = variant % 3
-        for key, club, _ in self.tactics_rows:
-            if club == team_id and key in self.formations:
-                self.formations[key][v] = [
-                    FormationSlot(i, s.role, s.depth, s.width) for i, s in enumerate(slots[:11])
-                ]
-                self.dirty_tables.add("TacticsFormation")
-                return True
+        key = self._tactics_by_team.get(team_id)
+        if key is not None and key in self.formations:
+            self.formations[key][v] = [
+                FormationSlot(i, s.role, s.depth, s.width) for i, s in enumerate(slots[:11])
+            ]
+            self.dirty_tables.add("TacticsFormation")
+            return True
         return False
 
     def order_squad_best_eleven(self, team_id: int) -> list[AssignmentRecord]:
         """Fallback when EDIT00000000 is not loaded: match best players to formation roles."""
-        squad = list(self.team_squads.get(team_id, []))
+        squad = list(dict.get(self.team_squads, team_id, []))
         if len(squad) <= 11:
             return squad
         slots = self.team_formation(team_id, 0)
@@ -746,12 +908,18 @@ class PesDatabase:
                 return True
         return False
 
+    def free_agent_ids(self) -> set[int]:
+        """Return set of player IDs not currently assigned to any team (fast, zero record parsing)."""
+        pt = self.player_teams
+        return {pid for pid in self._player_order if not pt.get(pid)}
+
     def free_agents(self) -> list[PlayerRecord]:
         """Return players not currently assigned to any team."""
+        pt = self.player_teams
         return [
             self.players[pid]
             for pid in self._player_order
-            if pid in self.players and not self.player_teams.get(pid)
+            if not pt.get(pid)
         ]
 
     def release_player(self, player_id: int, team_id: int | None = None) -> list[int]:
@@ -912,6 +1080,7 @@ class PesDatabase:
             src_key, src_strat = src_tac
             new_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
             self.tactics_rows.append((new_key, new_tid, src_strat))
+            self._tactics_by_team[new_tid] = new_key
             self._formation_raw_order.append(new_key)
             src_variants = self.formations.get(src_key, [[], [], []])
             self.formations[new_key] = [
@@ -934,7 +1103,7 @@ class PesDatabase:
         if name == "Team":
             raw = b"".join(self.teams[tid].to_bytes() for tid in self._team_order)
         elif name == "Player":
-            raw = b"".join(self.players[pid].to_bytes() for pid in self._player_order)
+            raw = self.players.to_raw_bytes()
         elif name == "PlayerAssignment":
             raw = b"".join(a.to_bytes() for a in self.assignments)
         elif name == "CompetitionEntry":

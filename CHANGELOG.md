@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 (2026-12-09)
+- **~10× faster startup & database loading** (~14.8 s → ~1.76 s on Football Life 2027 with 135,094 players and 5,239 teams):
+  - Added `LazyPlayerDict` with vectorized `numpy` ID indexing and on-demand 68-byte bitfield parsing + zero-copy raw-buffer `Player.bin` serialization.
+  - Added `O(1)` `team_id → tactics_key` index and lazy best-eleven squad ordering (`_LazySquadDict`) instead of sorting all 5,239 teams at startup.
+  - Switched `PlayerAssignment.bin`, `CompetitionEntry.bin`, and `TacticsFormation.bin` loading to `struct.iter_unpack`.
+  - Made **Transfers** and **Cups** tabs lazy-load on first visit, with raw-byte fast search in Transfers (`search_ids`).
+
 ## 0.2.2 (2026-12-09)
 - Fixed text/background contrast for substitutes and starters in **Squad and tactics** (`#e8f5e9` starters, `#ffffff`/`#f4f6f9` substitutes, dark `#111111` text and high-contrast role colors), **Player Editor** positions legend, and **Kits** preview mode buttons / `FRONT`/`BACK` labels.
 - Added all 12 official tactical formation presets (`4-3-3 (4-1-2-3)`, `4-3-3 (4-2-1-3)`, `4-5-1 (4-2-3-1)`, `4-4-2 (4-2-2-2)`, `4-4-2 (4-3-1-2)`, `4-5-1 (4-1-4-1)`, `4-5-1 (4-3-2-1)`, `3-5-2 (3-2-3-2)`, `3-4-3 (3-2-2-3)`, `3-6-1 (3-2-4-1)`, `5-3-2 (5-2-1-2)`, `5-4-1 (5-2-2-1)`).

@@ -116,21 +116,16 @@ class _TransferSide(QWidget):
                     rows.append((str(a.shirt_num), p.id))
             self.lbl_count.setText(f" {len(squad)}/40 players")
         elif val == MODE_FREE:
-            fa = db.free_agents()
-            for p in fa:
-                if not q or q in p.name.lower() or q == str(p.id) or q == p.pos_str.lower():
-                    rows.append(("-", p.id))
-                    if len(rows) >= 500 and not q:
-                        break
-            self.lbl_count.setText(f" {len(fa)} free agents (showing {len(rows)})")
+            fa_ids = db.free_agent_ids()
+            matched = db.players.search_ids(q, limit=500, only_pids=fa_ids)
+            rows = [("-", pid) for pid in matched]
+            self.lbl_count.setText(f" {len(fa_ids)} free agents (showing {len(rows)})")
         else:
-            all_p = list(db.players.values())
-            for p in all_p:
-                if not q or q in p.name.lower() or q == str(p.id) or q == p.pos_str.lower():
-                    rows.append(("-", p.id))
-                    if len(rows) >= 500 and not q:
-                        break
-            self.lbl_count.setText(f" {len(all_p)} players (showing {len(rows)}; type in Search to filter)")
+            matched = db.players.search_ids(q, limit=500)
+            rows = [("-", pid) for pid in matched]
+            self.lbl_count.setText(
+                f" {len(db.players)} players (showing {len(rows)}; type in Search to filter)"
+            )
 
         self.tbl.setRowCount(len(rows))
         for r, (num_str, pid) in enumerate(rows):
@@ -209,9 +204,13 @@ class TransfersTab(QWidget):
         root.addWidget(self.left, 1)
         root.addLayout(mid)
         root.addWidget(self.right, 1)
+        self._initialized = False
 
-        self.left.populate_teams()
-        self.right.populate_teams(default_mode=MODE_FREE)
+    def ensure_loaded(self) -> None:
+        if not self._initialized:
+            self._initialized = True
+            self.left.populate_teams()
+            self.right.populate_teams(default_mode=MODE_FREE)
 
     def _move(self, src: _TransferSide, dst: _TransferSide) -> None:
         dst_tid = dst.current_team_id()
@@ -277,5 +276,8 @@ class TransfersTab(QWidget):
         self.data_changed.emit()
 
     def refresh(self) -> None:
+        if not self._initialized:
+            self.ensure_loaded()
+            return
         self.left.populate_teams()
         self.right.populate_teams()
