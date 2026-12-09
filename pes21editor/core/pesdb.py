@@ -1104,19 +1104,22 @@ class PesDatabase:
             next_row += 1
         self.dirty_tables.add("PlayerAssignment")
 
-        # Clone Tactics + TacticsFormation
-        src_tac = next(((k, strat) for k, club, strat in self.tactics_rows if club == source_tid), None)
-        if src_tac is not None:
-            src_key, src_strat = src_tac
-            new_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
-            self.tactics_rows.append((new_key, new_tid, src_strat))
-            self._tactics_by_team[new_tid] = new_key
-            self._formation_raw_order.append(new_key)
-            src_variants = self.formations.get(src_key, [[], [], []])
-            self.formations[new_key] = [
-                [FormationSlot(s.place, s.role, s.depth, s.width) for s in var]
-                for var in src_variants
-            ]
+        # Clone ALL Tactics rows for source_tid (every team in FL 2027 requires 2 rows in Tactics.bin!)
+        src_tacs = [(k, strat) for k, club, strat in self.tactics_rows if club == source_tid]
+        if src_tacs:
+            next_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
+            for src_key, src_strat in src_tacs:
+                new_key = next_key
+                next_key += 1
+                self.tactics_rows.append((new_key, new_tid, src_strat))
+                if new_tid not in self._tactics_by_team:
+                    self._tactics_by_team[new_tid] = new_key
+                self._formation_raw_order.append(new_key)
+                src_variants = self.formations.get(src_key, [[], [], []])
+                self.formations[new_key] = [
+                    [FormationSlot(s.place, s.role, s.depth, s.width) for s in var]
+                    for var in src_variants
+                ]
             self.dirty_tables.add("Tactics")
             self.dirty_tables.add("TacticsFormation")
 
@@ -1422,12 +1425,15 @@ class PesDatabase:
                     e.slot = idx
             self.dirty_tables.add("CompetitionEntry")
 
-        # Remove tactics & formation entries
-        key = self._tactics_by_team.pop(team_id, None)
-        if key is not None:
+        # Remove ALL tactics & formation entries for this team (2 rows per team in FL 2027)
+        self._tactics_by_team.pop(team_id, None)
+        removed_keys = [k for k, club, _ in self.tactics_rows if club == team_id]
+        if removed_keys:
+            rem_set = set(removed_keys)
             self.tactics_rows = [(k, club, s) for k, club, s in self.tactics_rows if club != team_id]
-            self.formations.pop(key, None)
-            self._formation_raw_order = [k for k in self._formation_raw_order if k != key]
+            for k in removed_keys:
+                self.formations.pop(k, None)
+            self._formation_raw_order = [k for k in self._formation_raw_order if k not in rem_set]
             self.dirty_tables.add("Tactics")
             self.dirty_tables.add("TacticsFormation")
 

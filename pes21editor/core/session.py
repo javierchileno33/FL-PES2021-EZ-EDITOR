@@ -126,9 +126,12 @@ class EditorSession:
                 for a in self.db.team_squads[tid]:
                     if a.player_id not in seen:
                         new_squad.append(a)
-                for idx, a in enumerate(new_squad):
-                    a.order = idx
-                self.db.team_squads[tid] = new_squad
+                # CRITICAL: Do NOT mutate `a.order` here!
+                # `EDIT00000000` Game Plan stores `lineup_order[0..39]` as indices into the original
+                # `PlayerAssignment.bin` `order` sequence. Overwriting `a.order` and saving
+                # `PlayerAssignment.bin` causes FL_2027.exe to double-permute the lineup (putting
+                # bench defenders/GKs into the Starting XI).
+                dict.__setitem__(self.db.team_squads, tid, new_squad)
         except Exception as exc:
             self.edit_error = str(exc)
             self.edit_file = None
