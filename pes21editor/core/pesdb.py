@@ -67,6 +67,12 @@ SKILL_BITS = (
     502, 491, 504, 517, 503, 530, 492, 516, 486, 489, 531, 526, 510, 529, 447, 520,
 )
 
+# 15 free, clean regulation IDs that already have league-shaped rows in FL_2027.exe's
+# static 165-row Select Team / Master League parameter table (Matozanato research).
+NATIVE_SELECTABLE_REG_IDS: tuple[int, ...] = (
+    11, 60, 61, 62, 93, 94, 96, 98, 138, 139, 140, 143, 144, 145, 146,
+)
+
 # Competition.bin byte +3 (`area = r[3] >> 3`): controls the country flag displayed next to a league in-game.
 COMP_AREAS: tuple[tuple[int, str], ...] = (
     (1, "International / Continental"),
@@ -1210,9 +1216,12 @@ class PesDatabase:
             tpl_reg = next((r for r in self._reg_records if r[9] == 4), None)
 
         reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
-        max_reg_id = max((struct.unpack_from("<H", r, 2)[0] for r in self._reg_records), default=200)
+        used_reg_ids = {struct.unpack_from("<H", r, 2)[0] for r in self._reg_records}
+        new_reg_id = next((cand for cand in NATIVE_SELECTABLE_REG_IDS if cand not in used_reg_ids), None)
+        if new_reg_id is None:
+            new_reg_id = (max(used_reg_ids, default=200) + 1) & 0xFFFF
         struct.pack_into("<H", reg_buf, 0, 0)  # never inherit template's lower_reg_id
-        struct.pack_into("<H", reg_buf, 2, (max_reg_id + 1) & 0xFFFF)
+        struct.pack_into("<H", reg_buf, 2, new_reg_id)
         struct.pack_into("<H", reg_buf, 4, 0)  # never inherit template's upper_reg_id
         reg_buf[8] = new_cid & 0xFF
         reg_buf[9] = 4  # league
