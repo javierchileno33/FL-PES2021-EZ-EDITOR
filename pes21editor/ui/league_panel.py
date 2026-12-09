@@ -122,6 +122,18 @@ class LeaguePanel(QWidget):
         self.lbl_comp_info = QLabel(" ")
         self.lbl_comp_info.setStyleSheet("color: #444444;")
         s_lay.addWidget(self.lbl_comp_info)
+
+        pr_row = QHBoxLayout()
+        self.lbl_promo = QLabel("Promotion / Relegation: —")
+        self.lbl_promo.setStyleSheet("color: #005a9e;")
+        self.btn_link_d2 = QPushButton("Link D2 below...")
+        self.btn_link_d2.clicked.connect(self._link_d2_below)
+        self.btn_unlink = QPushButton("Unlink")
+        self.btn_unlink.clicked.connect(self._unlink_promo)
+        pr_row.addWidget(self.lbl_promo, 1)
+        pr_row.addWidget(self.btn_link_d2)
+        pr_row.addWidget(self.btn_unlink)
+        s_lay.addLayout(pr_row)
         s_lay.addStretch()
         top.addWidget(grp_set, 1)
 
@@ -243,6 +255,15 @@ class LeaguePanel(QWidget):
         tids = self.session.db.comp_teams.get(cid, [])
         self.lbl_comp_info.setText(f"ID: {cid}   |   Code: {comp.code}   |   Teams: {len(tids)}")
         self.lbl_struct_info.setText(f"{len(tids)} teams in {comp.display_name(lang)} (use Move up/down or Sort A-Z)")
+
+        up_cid, lo_cid = self.session.db.get_promotion_relegation(cid)
+        parts = []
+        if up_cid is not None and up_cid in self.session.db.competitions:
+            parts.append(f"Promotes to: {self.session.db.competitions[up_cid].display_name(lang)} ({up_cid})")
+        if lo_cid is not None and lo_cid in self.session.db.competitions:
+            parts.append(f"Relegates to: {self.session.db.competitions[lo_cid].display_name(lang)} ({lo_cid})")
+        self.lbl_promo.setText("   |   ".join(parts) if parts else "Promotion / Relegation: none")
+        self.btn_unlink.setEnabled(bool(parts))
 
         # Logo
         raw = self.session.game_files.read_comp_logo(cid)
@@ -400,3 +421,26 @@ class LeaguePanel(QWidget):
     def _open_selection(self) -> None:
         if self._current_cid is not None:
             self.open_selection_requested.emit(self._current_cid)
+
+    def _link_d2_below(self) -> None:
+        if self._current_cid is None:
+            return
+        lang = get_language()
+        items = [
+            (c.id, f"{c.display_name(lang)}  (ID {c.id}, {len(self.session.db.comp_teams.get(c.id, []))} teams)")
+            for c in sorted(self.session.db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            if c.is_league and c.id != self._current_cid
+        ]
+        cur_name = self.session.db.competitions[self._current_cid].display_name(lang)
+        dlg = _ClubPickDialog("Link lower division (D2)", f"Select D2 league below '{cur_name}':", items, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
+            if self.session.db.link_promotion_relegation(self._current_cid, dlg.selected_id):
+                self._refresh_current()
+                self.league_changed.emit()
+
+    def _unlink_promo(self) -> None:
+        if self._current_cid is None:
+            return
+        if self.session.db.unlink_promotion_relegation(self._current_cid):
+            self._refresh_current()
+            self.league_changed.emit()

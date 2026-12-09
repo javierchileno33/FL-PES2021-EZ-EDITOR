@@ -90,6 +90,36 @@ class NewLeagueDialog(QDialog):
             self.cmb_tpl.addItem(f"{c.display_name(lang)} ({cnt} teams, ID {c.id})", c.id)
         form.addRow("Rules template:", self.cmb_tpl)
 
+        # Promotion / Relegation (D1 <-> D2) link
+        link_row = QHBoxLayout()
+        self.cmb_link_mode = QComboBox()
+        self.cmb_link_mode.addItem("None (standalone)", "none")
+        self.cmb_link_mode.addItem("D2 below (promotes to):", "below")
+        self.cmb_link_mode.addItem("D1 above (relegates to):", "above")
+        self.cmb_link_target = QComboBox()
+        self.cmb_link_target.setEnabled(False)
+        for c in leagues:
+            self.cmb_link_target.addItem(f"{c.display_name(lang)} (ID {c.id})", c.id)
+        self.cmb_link_mode.currentIndexChanged.connect(
+            lambda: self.cmb_link_target.setEnabled(self.cmb_link_mode.currentData() != "none")
+        )
+        link_row.addWidget(self.cmb_link_mode)
+        link_row.addWidget(self.cmb_link_target, 1)
+        form.addRow("Promotion / Relegation:", link_row)
+
+        # Optional automatic domestic cup
+        cup_row = QHBoxLayout()
+        self.chk_cup = QCheckBox("Create domestic cup:")
+        self.ed_cup_name = QLineEdit()
+        self.ed_cup_name.setPlaceholderText("e.g. Copa Uruguay")
+        self.ed_cup_name.setEnabled(False)
+        self._cup_edited_manually = False
+        self.ed_cup_name.textEdited.connect(self._mark_cup_manual)
+        self.chk_cup.toggled.connect(self.ed_cup_name.setEnabled)
+        cup_row.addWidget(self.chk_cup)
+        cup_row.addWidget(self.ed_cup_name, 1)
+        form.addRow("Domestic Cup:", cup_row)
+
         next_id = session.db.next_free_comp_id()
         self.lbl_id_hint = QLabel(f"Assigned Competition ID: {next_id}")
         self.lbl_id_hint.setStyleSheet("color: #005a9e; font-weight: 600;")
@@ -192,13 +222,18 @@ class NewLeagueDialog(QDialog):
     def _mark_code_manual(self) -> None:
         self._code_edited_manually = True
 
+    def _mark_cup_manual(self) -> None:
+        self._cup_edited_manually = True
+
     def _auto_code(self, text: str) -> None:
-        if self._code_edited_manually:
-            return
-        slug = re.sub(r"[^A-Z0-9]+", "_", text.strip().upper()).strip("_")
-        if slug and not slug.endswith("_LEAGUE"):
-            slug = f"{slug[:20]}_LEAGUE"
-        self.ed_code.setText(slug[:27])
+        if not self._code_edited_manually:
+            slug = re.sub(r"[^A-Z0-9]+", "_", text.strip().upper()).strip("_")
+            if slug and not slug.endswith("_LEAGUE"):
+                slug = f"{slug[:20]}_LEAGUE"
+            self.ed_code.setText(slug[:27])
+        if not self._cup_edited_manually:
+            nm = text.strip()
+            self.ed_cup_name.setText(f"{nm} Cup" if nm else "")
 
     def _pick_logo(self) -> None:
         src, _ = QFileDialog.getOpenFileName(
@@ -298,6 +333,26 @@ class NewLeagueDialog(QDialog):
             )
             self.created_cid = comp.id
 
+            extra_notes = []
+            # Link D1 <-> D2 if requested
+            lmode = self.cmb_link_mode.currentData()
+            ltgt = self.cmb_link_target.currentData()
+            if lmode == "below" and ltgt is not None:
+                self.session.db.link_promotion_relegation(int(ltgt), comp.id)
+                extra_notes.append(f"Linked as D2 promoting to ID {ltgt}.")
+            elif lmode == "above" and ltgt is not None:
+                self.session.db.link_promotion_relegation(comp.id, int(ltgt))
+                extra_notes.append(f"Linked as D1 relegating to ID {ltgt}.")
+
+            # Create domestic cup if requested
+            if self.chk_cup.isChecked():
+                cup_name = self.ed_cup_name.text().strip() or f"{nm} Cup"
+                cup_code = re.sub(r"_LEAGUE$", "", comp.code) + "_CUP"
+                cup = self.session.db.create_domestic_cup(cup_name, cup_code, comp.id)
+                extra_notes.append(
+                    f"Domestic cup '{cup.name}' (ID {cup.id}, {len(self.session.db.comp_teams.get(cup.id, []))} teams) created."
+                )
+
             # Optional logo import to livecpk/emblemLc
             if self._logo_path and self.session.profile.output_livecpk_dir():
                 out_root = self.session.profile.output_livecpk_dir()
@@ -307,10 +362,13 @@ class NewLeagueDialog(QDialog):
                 if out_root not in self.session.game_files.roots:
                     self.session.game_files.roots.insert(0, out_root)
 
+            summary = "\n".join(extra_notes)
+            if summary:
+                summary = "\n" + summary + "\n"
             QMessageBox.information(
                 self,
                 "Create new league",
-                f"League '{comp.name}' (ID {comp.id}, {len(tids)} teams) was created.\n\n"
+                f"League '{comp.name}' (ID {comp.id}, {len(tids)} teams) was created.{summary}\n"
                 "Now press File > Save to write Competition.bin, CompetitionRegulation.bin, "
                 "and CompetitionEntry.bin to Sider livecpk.",
             )

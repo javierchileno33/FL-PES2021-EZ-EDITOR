@@ -105,6 +105,12 @@ def test_fl27_core_roundtrip() -> None:
             remove_from_other_league=False,
         )
         assert new_league.id in db.competitions and new_team.id in db.comp_teams[new_league.id]
+        # Verify existing England D1 <-> D2 link reads cleanly, then link our new league as D2 below Chile (23)
+        assert db.get_promotion_relegation(9) == (None, 66)
+        assert db.get_promotion_relegation(66) == (9, None)
+        assert db.link_promotion_relegation(23, new_league.id)
+        new_cup = db.create_domestic_cup("Copa Uruguay Test", "URUGUAY_D1_CUP", new_league.id)
+        assert new_cup.id in db.competitions and new_team.id in db.comp_teams[new_cup.id]
 
         p_exp = os.path.join(tmp, "test.fl27player")
         team_io.export_player(p, p_exp)
@@ -137,6 +143,10 @@ def test_fl27_core_roundtrip() -> None:
         assert db2.competitions[new_league.id].name_en == "Liga Uruguaya Test"
         assert db2.competitions[new_league.id].is_league
         assert new_team.id in db2.comp_teams[new_league.id]
+        assert db2.get_promotion_relegation(23) == (None, new_league.id)
+        assert db2.get_promotion_relegation(new_league.id) == (23, None)
+        assert new_cup.id in db2.competitions and db2.competitions[new_cup.id].name_en == "Copa Uruguay Test"
+        assert new_team.id in db2.comp_teams[new_cup.id]
         assert db2.players[pid].name == "Jugador Prueba"
         assert db2.players[pid].shirt_name == "PRUEBA"
         assert db2.players[pid].age == 24

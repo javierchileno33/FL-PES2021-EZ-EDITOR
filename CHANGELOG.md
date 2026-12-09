@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 (2026-12-09)
+- **Promotion / Relegation (`D1 ↔ D2`) linking**: link or unlink any two domestic leagues via `CompetitionRegulation.bin` (`+0 lower_reg_id`, `+2 reg_id`, `+4 upper_reg_id`) and shared country `area` byte in `Competition.bin`, available both inside **Create new league** and in the inline **LeaguePanel** (`Link D2 below...` / `Unlink`).
+- **Automatic Domestic Cup creation**: option in **Tools > Create new league...** to automatically generate a knockout domestic cup (`reg_type = 3`) populated with the new league's clubs (and any linked D1/D2 division's clubs).
+
 ## 0.2.4 (2026-12-09)
 - **Tools > Create new league... (`NewLeagueDialog`)**: create brand-new custom domestic leagues directly in `Competition.bin`, `CompetitionRegulation.bin`, and `CompetitionEntry.bin` (with confederation, rules template, optional PNG logo imported to `emblemLc`, two-column club picker, and optional auto-cloning of placeholder clubs).
 

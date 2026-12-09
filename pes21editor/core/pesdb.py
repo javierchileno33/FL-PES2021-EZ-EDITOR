@@ -1196,6 +1196,163 @@ class PesDatabase:
             self.rebuild_indexes()
         return comp
 
+    def _find_league_reg(self, comp_id: int) -> bytearray | None:
+        for r in self._reg_records:
+            if (r[8] | (r[0x910] << 8)) == comp_id and r[9] == 4:
+                return r
+        return None
+
+    def _comp_id_by_reg_id(self, reg_id: int) -> int | None:
+        if not reg_id:
+            return None
+        for r in self._reg_records:
+            if struct.unpack_from("<H", r, 2)[0] == reg_id:
+                return r[8] | (r[0x910] << 8)
+        return None
+
+    def get_promotion_relegation(self, comp_id: int) -> tuple[int | None, int | None]:
+        """Return (upper_comp_id, lower_comp_id) for a domestic league from CompetitionRegulation.bin."""
+        r = self._find_league_reg(comp_id)
+        if r is None:
+            return None, None
+        lower_reg = struct.unpack_from("<H", r, 0)[0]
+        upper_reg = struct.unpack_from("<H", r, 4)[0]
+        return self._comp_id_by_reg_id(upper_reg), self._comp_id_by_reg_id(lower_reg)
+
+    def link_promotion_relegation(self, upper_cid: int, lower_cid: int) -> bool:
+        """Link `upper_cid` (D1) and `lower_cid` (D2) for Master League promotion/relegation."""
+        if upper_cid == lower_cid:
+            return False
+        r_up = self._find_league_reg(upper_cid)
+        r_lo = self._find_league_reg(lower_cid)
+        if r_up is None or r_lo is None:
+            return False
+        up_reg_id = struct.unpack_from("<H", r_up, 2)[0]
+        lo_reg_id = struct.unpack_from("<H", r_lo, 2)[0]
+        struct.pack_into("<H", r_up, 0, lo_reg_id)
+        struct.pack_into("<H", r_lo, 4, up_reg_id)
+        self.dirty_tables.add("CompetitionRegulation")
+
+        # Share country area byte (+3) in Competition.bin so both divisions belong to the same nation
+        c_up = self.competitions.get(upper_cid)
+        c_lo = self.competitions.get(lower_cid)
+        if c_up is not None and c_lo is not None and len(c_up.raw) == COMP_REC and len(c_lo.raw) == COMP_REC:
+            buf = bytearray(c_lo.raw)
+            buf[3] = c_up.raw[3]
+            c_lo.raw = bytes(buf)
+            c_lo.area = c_up.area
+            self.dirty_tables.add("Competition")
+        return True
+
+    def unlink_promotion_relegation(self, comp_id: int) -> bool:
+        """Remove promotion/relegation links pointing to/from `comp_id`."""
+        r = self._find_league_reg(comp_id)
+        if r is None:
+            return False
+        my_reg = struct.unpack_from("<H", r, 2)[0]
+        struct.pack_into("<H", r, 0, 0)
+        struct.pack_into("<H", r, 4, 0)
+        for other in self._reg_records:
+            if struct.unpack_from("<H", other, 0)[0] == my_reg:
+                struct.pack_into("<H", other, 0, 0)
+            if struct.unpack_from("<H", other, 4)[0] == my_reg:
+                struct.pack_into("<H", other, 4, 0)
+        self.dirty_tables.add("CompetitionRegulation")
+        return True
+
+    def create_domestic_cup(
+        self,
+        name: str,
+        code: str,
+        league_cid: int,
+        team_ids: list[int] | None = None,
+    ) -> CompetitionRecord:
+        """Create a domestic knockout cup (reg_type=3) linked to `league_cid`'s area & confederation."""
+        nm = name.strip()
+        if not nm:
+            raise ValueError("Cup name cannot be empty")
+        clean_code = re.sub(r"[^A-Z0-9_]", "_", code.strip().upper())[:27].strip("_")
+        if not clean_code:
+            clean_code = re.sub(r"[^A-Z0-9_]", "_", nm.upper())[:23].strip("_") + "_CUP"
+
+        new_cid = self.next_free_comp_id()
+        league = self.competitions.get(league_cid)
+
+        # Clone template domestic cup (prefer 17 SPAIN_D1_CUP or 15 ENGLAND_D1_CUP)
+        tpl_cup = self.competitions.get(17) or self.competitions.get(15) or next(
+            (c for c in self.competitions.values() if 3 in c.reg_types and len(c.raw) == COMP_REC),
+            None,
+        )
+        c_raw = bytearray(tpl_cup.raw) if (tpl_cup and len(tpl_cup.raw) == COMP_REC) else bytearray(COMP_REC)
+        if league is not None and len(league.raw) == COMP_REC:
+            c_raw[3] = league.raw[3]  # same country area
+            c_raw[6] = (c_raw[6] & 0xF0) | (league.conf & 0x0F)
+        c_raw[4] = 0
+        c_raw[5] = new_cid & 0xFF
+        c_raw[7] = (new_cid >> 8) & 0xFF
+        _write_cstr(c_raw, 8, 28, clean_code)
+
+        # Collect participant teams (league + any linked D1/D2)
+        if team_ids is None:
+            tids = list(self.comp_teams.get(league_cid, []))
+            up_cid, lo_cid = self.get_promotion_relegation(league_cid)
+            for extra_cid in (up_cid, lo_cid):
+                if extra_cid is not None:
+                    for t in self.comp_teams.get(extra_cid, []):
+                        if t not in tids:
+                            tids.append(t)
+        else:
+            tids = list(dict.fromkeys(team_ids))
+
+        comp = CompetitionRecord(
+            id=new_cid,
+            code=clean_code,
+            name=nm,
+            name_es=nm,
+            name_en=nm,
+            conf=c_raw[6] & 0x0F,
+            flags=c_raw[6],
+            parent=0,
+            area=c_raw[3] >> 3,
+            reg_types={3},
+            raw=bytes(c_raw),
+        )
+        self.competitions[new_cid] = comp
+        self._comp_order.append(new_cid)
+        self._orig_comp_names[new_cid] = (nm, nm)
+        self.dirty_tables.add("Competition")
+
+        # Clone knockout regulation (reg_type = 3)
+        tpl_reg = None
+        if tpl_cup is not None:
+            for r in self._reg_records:
+                if (r[8] | (r[0x910] << 8)) == tpl_cup.id and r[9] == 3:
+                    tpl_reg = r
+                    break
+        if tpl_reg is None:
+            tpl_reg = next((r for r in self._reg_records if r[9] == 3), None)
+
+        reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
+        max_reg_id = max((struct.unpack_from("<H", r, 2)[0] for r in self._reg_records), default=200)
+        struct.pack_into("<H", reg_buf, 0, 0)
+        struct.pack_into("<H", reg_buf, 2, (max_reg_id + 1) & 0xFFFF)
+        struct.pack_into("<H", reg_buf, 4, 0)
+        reg_buf[8] = new_cid & 0xFF
+        reg_buf[9] = 3  # knockout cup
+        reg_buf[11] = max(2, min(255, len(tids) if tids else 16))
+        reg_buf[0x910] = (new_cid >> 8) & 0xFF
+        for slot in (2, 4, 5, 6, 7, 8):
+            _write_cstr(reg_buf, 0x14 + slot * 115, 115, nm)
+        self._reg_records.append(reg_buf)
+        self.dirty_tables.add("CompetitionRegulation")
+
+        for tid in tids:
+            if tid in self.teams:
+                self.add_team_to_comp(tid, new_cid, remove_from_other_league=False)
+        if not tids:
+            self.rebuild_indexes()
+        return comp
+
     # --- Serialization ---
 
     def serialize_table(self, name: str) -> bytes:
