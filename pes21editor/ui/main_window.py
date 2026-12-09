@@ -121,6 +121,10 @@ class MainWindow(QMainWindow):
         act_reset_edit.triggered.connect(self._reset_edit_file)
         m_tools.addAction(act_reset_edit)
 
+        act_fix_kits = QAction("Fix kits of new clubs (UniformParameter.bin)...", self)
+        act_fix_kits.triggered.connect(self._fix_new_club_kits)
+        m_tools.addAction(act_fix_kits)
+
         act_lua_eng = QAction("Install FL 2027 New Leagues Engine (Sider Lua)...", self)
         act_lua_eng.triggered.connect(self._install_fl27_engine)
         m_tools.addAction(act_lua_eng)
@@ -284,6 +288,33 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._update_title_and_status()
         QMessageBox.information(self, "Reset EDIT00000000", f"Backed up to:\n{bak}")
+
+    def _fix_new_club_kits(self) -> None:
+        """Register every club with Kitserver kits that UniformParameter.bin does not know (same as FL: OTPE)."""
+        from ..config import BACKUP_DIR
+        from ..core import kitreg
+        from ..core.session import ensure_sider_livecpk_root
+
+        sess = self.session
+        try:
+            fixed = kitreg.repair_all(sess)
+            if sess.profile.sider_dir:
+                ensure_sider_livecpk_root(
+                    sess.profile.sider_dir, sess.profile.output_livecpk_name,
+                    os.path.join(BACKUP_DIR, sess.profile.game_id),
+                )
+        except Exception as exc:
+            QMessageBox.critical(self, "Fix kits", str(exc))
+            return
+        if fixed:
+            names = ", ".join(
+                f"{t} {sess.db.teams[t].name}" if t in sess.db.teams else str(t) for t in fixed
+            )
+            msg = f"Registered {len(fixed)} clubs in UniformParameter.bin:\n{names}"
+        else:
+            msg = "Every club with Kitserver kits is already registered in UniformParameter.bin."
+        self.statusBar().showMessage(msg.splitlines()[0])
+        QMessageBox.information(self, "Fix kits", msg)
 
     def _install_fl27_engine(self) -> None:
         sdir = self.session.profile.sider_dir

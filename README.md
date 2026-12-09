@@ -30,3 +30,6 @@ python tests/selftest.py
 ```powershell
 python -m PyInstaller --noconfirm --onefile --windowed --name "FL-PES.2021.MEGAEDITOR.0.2.1" run_editor.py
 ```
+
+## Shared core with the sibling tool
+`core/` modules `backup`, `cpk`, `editfile`, `ftex`, `gamefiles`, `kits`, `kitreg`, `pesdb` and `uniparam` are identical in [FL: OTPE](https://github.com/javierchileno33/Football-Life-OPTE) and [FL/PES 2021 MEGA EDITOR](https://github.com/javierchileno33/Footbal-Life-and-PES-2021--MEGA-EDITOR). Fix them in both and check with `herramientas/check_core_sync.py` from [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO/blob/main/10-sincronia-otpe-megaeditor.md).

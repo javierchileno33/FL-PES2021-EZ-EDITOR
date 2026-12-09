@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.14 (2026-12-09)
+- **OTPE and MEGA EDITOR share their kit registrations**: `UniformParameter.bin` / `UniColor.bin` in `livecpk\FLOTPE` and `livecpk\PES21EditorAIo` are merged and kept identical, so the clubs registered by either tool keep their kits whichever folder is first in `sider.ini`.
+- **Kits of new clubs now work in game (ported from FL: OTPE 0.0.13)**: `Create new team` and `Create new league` register the new club in `UniformParameter.bin` (+ `UniColor.bin`) under `livecpk\PES21EditorAIo`, with the names the engine asks for (`num = tid & 0x23FFF` + tag, e.g. `71582` -> `6046/6046_ACL_1st_realUni.bin`). Before, kit files were copied to `<tid>/<tid>_*` (never read by the game) and Sider's `kits.lua` said *"the team is unlicensed. Disabling kits."*
+- **Tools > Fix kits of new clubs (UniformParameter.bin)...**: registers every club with Kitserver kits that is still missing from `UniformParameter.bin`.
+- The Kits window also finds kit definitions stored under the engine's folder number (`6046/...`).
+- **Synced with FL: OTPE 0.0.14**: both tools now share the same core modules (`pesdb.py`, `ftex.py`, `kits.py`, `uniparam.py`, `kitreg.py`, `cpk.py`, `editfile.py`, `backup.py`, `gamefiles.py`), following FL-PES-2021-CONOCIMIENTO doc 10. Also indexes `Asset/model/character/face/real/` in the game file list.
+
 ## 0.2.13 (2026-12-09)
 - **Fixed black preview on BC7 (`fmt = 11`) kits with `alpha = 0`**: stripped the FTEX alpha channel (`convert("RGB")`) before `LANCZOS` resizing in both 2D Front/Back and Full UV preview modes so BC7 kits (e.g., Deportes Santa Cruz, Cobreloa) render in full original colors.
 

@@ -32,39 +32,39 @@ def mip0(b: bytes) -> tuple[int, int, int, bytes]:
     return fmt, w, h, bytes(out[:size])
 
 
-def _dds(w: int, h: int, fourcc: bytes, data: bytes) -> bytes:
+def _dds(w: int, h: int, fourcc: bytes, data: bytes, dxgi_format: int | None = None) -> bytes:
+    if dxgi_format is not None:
+        pf = struct.pack("<II4sIIIII", 32, 4, b"DX10", 0, 0, 0, 0, 0)
+        head = struct.pack("<4sIIIIIII", b"DDS ", 124, 0x1007 | 0x80000, h, w, len(data), 0, 1)
+        dx10 = struct.pack("<IIIII", dxgi_format, 3, 0, 1, 0)
+        return head + b"\0" * 44 + pf + struct.pack("<IIIII", 0x1000, 0, 0, 0, 0) + dx10 + data
     pf = struct.pack("<II4sIIIII", 32, 4, fourcc, 0, 0, 0, 0, 0)
     head = struct.pack("<4sIIIIIII", b"DDS ", 124, 0x1007 | 0x80000, h, w, len(data), 0, 1)
     return head + b"\0" * 44 + pf + struct.pack("<IIIII", 0x1000, 0, 0, 0, 0) + data
 
 
-def _dds_dx10(w: int, h: int, dxgi_format: int, data: bytes) -> bytes:
-    pf = struct.pack("<II4sIIIII", 32, 4, b"DX10", 0, 0, 0, 0, 0)
-    head = struct.pack("<4sIIIIIII", b"DDS ", 124, 0x1007 | 0x80000, h, w, len(data), 0, 1)
-    dx10 = struct.pack("<IIIII", dxgi_format, 3, 0, 1, 0)
-    return head + b"\0" * 44 + pf + struct.pack("<IIIII", 0x1000, 0, 0, 0, 0) + dx10 + data
-
-
 def to_image(b: bytes) -> Image.Image:
-    """Decode FTEX bytes (BGRA8888, DXT1/3/5, BC4/BC5/BC6H/BC7) to an RGBA PIL Image."""
+    """Decode FTEX bytes (BGRA8888, DXT1/3/5, BC4/5/6H/7) to an RGBA PIL Image."""
     fmt, w, h, data = mip0(b)
     n = w * h
     if fmt == 0 or len(data) >= n * 4:
         return Image.frombytes("RGBA", (w, h), data[:n * 4], "raw", "BGRA")
-    if fmt == 11:  # BC7_UNORM (used by modern FL / Sider kits)
-        return Image.open(io.BytesIO(_dds_dx10(w, h, 98, data))).convert("RGBA")
-    if fmt == 10:  # BC6H_UF16
-        return Image.open(io.BytesIO(_dds_dx10(w, h, 95, data))).convert("RGBA")
-    if fmt == 9:  # BC5_UNORM
-        return Image.open(io.BytesIO(_dds_dx10(w, h, 83, data))).convert("RGBA")
-    if fmt == 8:  # BC4_UNORM
-        return Image.open(io.BytesIO(_dds_dx10(w, h, 80, data))).convert("RGBA")
+    if fmt in (1, 2):
+        return Image.open(io.BytesIO(_dds(w, h, b"DXT1", data))).convert("RGBA")
     if fmt == 3:
-        fourcc = b"DXT3"
-    elif fmt in (1, 2) or len(data) * 2 <= n:
-        fourcc = b"DXT1"
-    else:
-        fourcc = b"DXT5"
+        return Image.open(io.BytesIO(_dds(w, h, b"DXT3", data))).convert("RGBA")
+    if fmt == 4:
+        return Image.open(io.BytesIO(_dds(w, h, b"DXT5", data))).convert("RGBA")
+    if fmt == 8:
+        return Image.open(io.BytesIO(_dds(w, h, b"DX10", data, dxgi_format=80))).convert("RGBA")
+    if fmt == 9:
+        return Image.open(io.BytesIO(_dds(w, h, b"DX10", data, dxgi_format=83))).convert("RGBA")
+    if fmt == 10:
+        return Image.open(io.BytesIO(_dds(w, h, b"DX10", data, dxgi_format=95))).convert("RGBA")
+    if fmt == 11:
+        # Fox Engine fmt=11 = DXGI_FORMAT_BC7_UNORM (98)
+        return Image.open(io.BytesIO(_dds(w, h, b"DX10", data, dxgi_format=98))).convert("RGBA")
+    fourcc = b"DXT1" if len(data) * 2 <= n else b"DXT5"
     return Image.open(io.BytesIO(_dds(w, h, fourcc, data))).convert("RGBA")
 
 

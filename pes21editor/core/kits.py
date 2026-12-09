@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from . import backup, ftex
+from . import backup, ftex, uniparam
 from .gamefiles import GameFiles
 
 TEAM_UNI_DIR = "common/character0/model/character/uniform/team/"
@@ -31,6 +31,27 @@ class KitEntry:
     disk_path: str = ""  # for "sider": full path to texture file on disk
     config_path: str = ""  # for "sider": config.txt if present
     where: str = ""
+
+    @property
+    def slot(self) -> str:
+        """Normalized kit slot code ('p1', 'p2', 'p3', 'p4', 'g1', 'g2', etc.)."""
+        lbl = (self.label or "").strip().lower()
+        if lbl.startswith("sider:"):
+            return lbl.split(":", 1)[1].strip()
+        mapping = {
+            "home (1st)": "p1",
+            "away (2nd)": "p2",
+            "third (3rd)": "p3",
+            "fourth (4th)": "p4",
+            "goalkeeper 1": "g1",
+            "goalkeeper 2": "g2",
+        }
+        if lbl in mapping:
+            return mapping[lbl]
+        for k in ("p1", "p2", "p3", "p4", "g1", "g2"):
+            if k in lbl:
+                return k
+        return lbl or "p1"
 
 
 _MAP_QUOTED_RE = re.compile(r'^\s*(\d+)\s*,\s*"([^"]+)"')
@@ -115,14 +136,22 @@ class KitsManager:
                     )
 
         # 2. Game base (livecpk + CPK realUni.bin)
-        prefix = f"{TEAM_UNI_DIR}{team_id}/"
-        uni_files = self.game_files.names(prefix)
+        # The engine names kit definitions after kit_key(team_id), not the raw id
+        # (e.g. 71582 -> 6046/6046_ACL_1st_realUni.bin).
+        num, stem = uniparam.kit_key(team_id)
+        prefixes = [f"{TEAM_UNI_DIR}{num}/"]
+        if num != team_id:
+            prefixes.append(f"{TEAM_UNI_DIR}{team_id}/")  # legacy OTPE <= 0.0.12 layout
+        uni_files = set()
+        for pre in prefixes:
+            uni_files |= self.game_files.names(pre)
         seen_tex = set()
         for kind_code, kind_label in KIT_KINDS:
             candidates = (
-                f"{prefix}{team_id}_DEF_{kind_code}_realUni.bin",
-                f"{prefix}{team_id}_DEF_{kind_code}.bin",
-                f"{prefix}{team_id}_ACL_{kind_code}_realUni.bin",
+                f"{prefixes[0]}{stem}{kind_code}_realUni.bin",
+                f"{prefixes[0]}{stem}{kind_code}.bin",
+                f"{prefixes[-1]}{team_id}_DEF_{kind_code}_realUni.bin",
+                f"{prefixes[-1]}{team_id}_ACL_{kind_code}_realUni.bin",
             )
             for cand in candidates:
                 if cand not in uni_files:

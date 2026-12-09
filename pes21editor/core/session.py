@@ -151,6 +151,15 @@ class EditorSession:
         self.modified_squads: set[int] = set()
         self.modified_tactics: set[tuple[int, int]] = set()  # (team_id, variant)
 
+    @property
+    def output_livecpk_dir(self) -> str:
+        """Same attribute name as FL: OTPE's session, used by the shared core/kitreg.py."""
+        return self.profile.output_livecpk_dir()
+
+    @property
+    def sider_dir(self) -> str:
+        return self.profile.sider_dir
+
     def _try_load_edit_overlay(self) -> None:
         ef_path = self.profile.edit_file
         kf_path = self.profile.key_file

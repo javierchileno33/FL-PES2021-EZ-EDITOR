@@ -27,6 +27,7 @@ FORM_REC = 12
 PESDB_PREFIX = "common/etc/pesdb/"
 
 POSITIONS = ("GK", "CB", "LB", "RB", "DMF", "CMF", "LMF", "RMF", "AMF", "LWF", "RWF", "SS", "CF")
+POS_NAMES = POSITIONS
 POS_BITS = (350, 468, 318, 474, 414, 456, 466, 460, 464, 472, 476, 478, 470)
 
 ABILITIES = (
@@ -198,6 +199,38 @@ class PlayerRecord:
     skill: list[bool]
     raw: bytearray = field(repr=False)
     dirty: bool = False
+
+    @property
+    def player_id(self) -> int:
+        return self.id
+
+    @player_id.setter
+    def player_id(self, value: int) -> None:
+        self.id = int(value)
+
+    @property
+    def pos_ratings(self) -> list[int]:
+        return self.pos_rating
+
+    @pos_ratings.setter
+    def pos_ratings(self, value: list[int]) -> None:
+        self.pos_rating = list(value)
+
+    @property
+    def abilities(self) -> list[int]:
+        return self.abil
+
+    @abilities.setter
+    def abilities(self, value: list[int]) -> None:
+        self.abil = list(value)
+
+    @property
+    def skills(self) -> list[bool]:
+        return self.skill
+
+    @skills.setter
+    def skills(self, value) -> None:
+        self.skill = [bool(x) for x in value]
 
     @property
     def name(self) -> str:
@@ -402,6 +435,14 @@ class TeamRecord:
     short_name: str
     raw: bytearray = field(repr=False)
     dirty: bool = False
+
+    @property
+    def team_id(self) -> int:
+        return self.id
+
+    @team_id.setter
+    def team_id(self, value: int) -> None:
+        self.id = int(value)
 
     @classmethod
     def from_bytes(cls, rec: bytes) -> "TeamRecord":

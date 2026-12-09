@@ -94,7 +94,7 @@ class NewTeamDialog(QDialog):
             emblem_raw = self.session.game_files.read_crest(int(src_tid))
             out_root = self.session.profile.output_livecpk_dir()
             if out_root:
-                team_io.clone_team_kits(self.session.game_files, out_root, int(src_tid), new_team.id)
+                team_io.give_new_team_kits(self.session, int(src_tid), new_team.id)
                 if emblem_raw:
                     img = Image.open(io.BytesIO(emblem_raw))
                     flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")

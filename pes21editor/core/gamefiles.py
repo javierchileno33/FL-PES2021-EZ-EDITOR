@@ -33,6 +33,7 @@ _KEEP_PREFIXES = (
     "common/render/symbol/emblemLc/",
     "common/character0/model/character/uniform/",
     "Asset/model/character/uniform/",
+    "Asset/model/character/face/real/",
 )
 
 
@@ -110,7 +111,7 @@ class GameFiles:
 
     def _open_cpk(self, path: str) -> cpk.Cpk:
         st = os.stat(path)
-        key = f"{os.path.basename(path)}|{st.st_size}|{int(st.st_mtime)}|v3"
+        key = f"{os.path.basename(path)}|{st.st_size}|{int(st.st_mtime)}|v4"
         cf = None
         if self.cache_dir:
             os.makedirs(self.cache_dir, exist_ok=True)

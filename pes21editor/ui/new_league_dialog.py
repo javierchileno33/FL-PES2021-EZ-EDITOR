@@ -330,7 +330,7 @@ class NewLeagueDialog(QDialog):
                     nt = self.session.db.create_new_team(src_tid, f"{prefix} Club {i:02d}", f"C{i:02d}", None)
                     tids.append(nt.id)
                     if out_root:
-                        team_io.clone_team_kits(self.session.game_files, out_root, src_tid, nt.id)
+                        team_io.give_new_team_kits(self.session, src_tid, nt.id)
 
             comp = self.session.db.create_new_league(
                 name=nm,

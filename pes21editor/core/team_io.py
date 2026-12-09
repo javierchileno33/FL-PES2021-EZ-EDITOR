@@ -105,6 +105,19 @@ def restore_comp_logo(out_root: str, comp_id: int, backup_root: str | None = Non
     return removed
 
 
+def give_new_team_kits(session, source_tid: int, new_tid: int) -> list[str]:
+    """Kits for a new club, shared logic with FL: OTPE (core/kitreg.py, conocimiento doc 09):
+    definitions named ``(tid & 0x23FFF)+tag`` and an entry in UniformParameter.bin, otherwise
+    Sider's kits.lua says "the team is unlicensed" and the club plays in the fallback kit."""
+    from . import kitreg
+
+    try:
+        return kitreg.clone_team_kits(session, source_tid, new_tid)
+    except (FileNotFoundError, ValueError):
+        # UniformParameter.bin not reachable: legacy copy (club will look unlicensed to Sider)
+        return clone_team_kits(session.game_files, session.output_livecpk_dir, source_tid, new_tid)
+
+
 def clone_team_kits(game_files, out_root: str, source_tid: int, new_tid: int) -> list[str]:
     """Clone `realUni.bin` kit config files from `source_tid` to `new_tid` in livecpk so new teams have kits in-game."""
     if not out_root:
