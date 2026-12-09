@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1 (2026-12-09)
+- Renamed the application and release executable to **FL/PES 2021 MEGAEDITOR** (`FL-PES.2021.MEGAEDITOR.<ver>.exe`).
+
 ## 0.2.0 (2026-12-09)
 - **Full PES-13-EDITOR port for SP Football Life 2027 & PES 2021**:
   - Classic light Windows/Swing-style desktop interface (`1320×760`) matching `PES-GANG/PES-13-EDITOR` (`File`, `Tools`, `Help` menus and exact 3-tab structure: **Teams**, **Transfers**, **Cups**).

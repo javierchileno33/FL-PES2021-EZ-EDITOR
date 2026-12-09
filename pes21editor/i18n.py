@@ -2,8 +2,8 @@
 
 STRINGS = {
     "es": {
-        "app_title": "PES 2021 Editor AIo",
-        "selector_title": "Seleccionar juego — PES 2021 Editor AIo",
+        "app_title": "FL/PES 2021 MEGAEDITOR",
+        "selector_title": "Seleccionar juego — FL/PES 2021 MEGAEDITOR",
         "selector_subtitle": "Elige qué instalación quieres abrir. Cada juego guarda sus propias carpetas y backups.",
         "game_fl27": "SP Football Life 2027",
         "game_fl27_desc": "Soporte completo: base de datos pesdb, EDIT00000000, Sider, escudos reales, tácticas y kits.",
@@ -133,15 +133,15 @@ STRINGS = {
         "transfer_dialog_prompt": "Busca y selecciona un jugador para agregar a la plantilla:",
         "lbl_shirt_num": "Dorsal",
         "about_text": (
-            "PES 2021 Editor AIo v{version}\n\n"
+            "FL/PES 2021 MEGAEDITOR v{version}\n\n"
             "Editor todo-en-uno para SP Football Life 2027 y eFootball PES 2021,\n"
             "inspirado en PES Editor AIo (PES 6) y apoyado en las bases técnicas de\n"
             "FL Mod Studio (Matozanato) y blue41 PES2021 Mod Studio."
         ),
     },
     "en": {
-        "app_title": "PES 2021 Editor AIo",
-        "selector_title": "Select Game — PES 2021 Editor AIo",
+        "app_title": "FL/PES 2021 MEGAEDITOR",
+        "selector_title": "Select Game — FL/PES 2021 MEGAEDITOR",
         "selector_subtitle": "Choose which installation to open. Each game keeps its own folders and backups.",
         "game_fl27": "SP Football Life 2027",
         "game_fl27_desc": "Full support: pesdb database, EDIT00000000, Sider, real crests, tactics and kits.",
@@ -271,7 +271,7 @@ STRINGS = {
         "transfer_dialog_prompt": "Search and select a player to add to the squad:",
         "lbl_shirt_num": "Shirt #",
         "about_text": (
-            "PES 2021 Editor AIo v{version}\n\n"
+            "FL/PES 2021 MEGAEDITOR v{version}\n\n"
             "All-in-One editor for SP Football Life 2027 and eFootball PES 2021,\n"
             "inspired by PES Editor AIo (PES 6) and built on technical foundations from\n"
             "FL Mod Studio (Matozanato) and blue41 PES2021 Mod Studio."

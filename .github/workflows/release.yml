@@ -1,4 +1,4 @@
-# Builds PES2021.Editor.AIo.<version>.exe on Windows and publishes it as a GitHub release.
+# Builds FL-PES.2021.MEGAEDITOR.<version>.exe on Windows and publishes it as a GitHub release.
 # Runs on every push to main; it only builds when the version in pes21editor/__init__.py
 # has no release yet (so: bump the version, push, and the release appears by itself).
 name: Release
@@ -50,7 +50,7 @@ jobs:
         if: steps.chk.outputs.exists == '0'
         run: >
           python -m PyInstaller --noconfirm --onefile --windowed
-          --name "PES2021.Editor.AIo.${{ steps.v.outputs.ver }}"
+          --name "FL-PES.2021.MEGAEDITOR.${{ steps.v.outputs.ver }}"
           run_editor.py
 
       - name: Release
@@ -61,5 +61,5 @@ jobs:
         run: |
           python tools/notes.py "${{ steps.v.outputs.ver }}" > notes.md
           python -c "import glob,hashlib; f=glob.glob('dist/*.exe')[0]; print('SHA-256: ' + hashlib.sha256(open(f,'rb').read()).hexdigest())" >> notes.md
-          gh release create "v${{ steps.v.outputs.ver }}" "dist/PES2021.Editor.AIo.${{ steps.v.outputs.ver }}.exe" \
-            --title "FL 2027 / PES 2021 Mega Editor ${{ steps.v.outputs.ver }}" --notes-file notes.md
+          gh release create "v${{ steps.v.outputs.ver }}" "dist/FL-PES.2021.MEGAEDITOR.${{ steps.v.outputs.ver }}.exe" \
+            --title "FL/PES 2021 MEGAEDITOR ${{ steps.v.outputs.ver }}" --notes-file notes.md

@@ -169,7 +169,7 @@ class MainWindow(QMainWindow):
     def _update_title_and_status(self) -> None:
         dirty_mark = " *" if self.session.is_dirty else ""
         self.setWindowTitle(
-            f"FL 2027 / PES 2021 Editor AIo {__version__} — {self._game_display_name()}{dirty_mark}"
+            f"FL/PES 2021 MEGAEDITOR {__version__} — {self._game_display_name()}{dirty_mark}"
         )
         db = self.session.db
         edit_txt = (
@@ -356,7 +356,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self,
             "About",
-            f"<b>FL 2027 / PES 2021 Editor AIo v{__version__}</b><br><br>"
+            f"<b>FL/PES 2021 MEGAEDITOR v{__version__}</b><br><br>"
             "Port of <b>PES Editor 2013 AIo</b> (PES-GANG/PES-13-EDITOR) to SP Football Life 2027 & PES 2021.<br>"
             "Built on the technical foundations of FL Mod Studio and blue41 PES2021 Mod Studio.<br><br>"
             "Safe by design: never modifies original CPK files; writes to Sider livecpk and/or EDIT00000000 with automatic backups.",

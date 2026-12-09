@@ -1,4 +1,4 @@
-"""PES 2021 / Football Life Editor AIo."""
+"""FL/PES 2021 MEGAEDITOR."""
 
-__version__ = "0.2.0"
-APP_NAME = "PES 2021 Editor AIo"
+__version__ = "0.2.1"
+APP_NAME = "FL/PES 2021 MEGAEDITOR"
