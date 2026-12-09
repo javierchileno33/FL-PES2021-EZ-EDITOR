@@ -90,17 +90,19 @@ class NewTeamDialog(QDialog):
         try:
             new_team = self.session.db.create_new_team(int(src_tid), nm, sh, int(comp_id) if comp_id is not None else None)
             self.created_tid = new_team.id
-            # Copy source emblem into livecpk if available
+            # Copy source emblem & kit realUni descriptors into livecpk if available
             emblem_raw = self.session.game_files.read_crest(int(src_tid))
             out_root = self.session.profile.output_livecpk_dir()
-            if emblem_raw and out_root:
-                img = Image.open(io.BytesIO(emblem_raw))
-                flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
-                os.makedirs(flag_dir, exist_ok=True)
-                for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
-                    team_io.fit_emblem_png(img, sz).save(
-                        os.path.join(flag_dir, f"e_{new_team.id:06d}{suffix}"), "PNG"
-                    )
+            if out_root:
+                team_io.clone_team_kits(self.session.game_files, out_root, int(src_tid), new_team.id)
+                if emblem_raw:
+                    img = Image.open(io.BytesIO(emblem_raw))
+                    flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
+                    os.makedirs(flag_dir, exist_ok=True)
+                    for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
+                        team_io.fit_emblem_png(img, sz).save(
+                            os.path.join(flag_dir, f"e_{new_team.id:06d}{suffix}"), "PNG"
+                        )
                 if out_root not in self.session.game_files.roots:
                     self.session.game_files.roots.insert(0, out_root)
             QMessageBox.information(

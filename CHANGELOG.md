@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.11 (2026-12-09)
+- **Zero-config fresh-install workflow**: `File > Save` now automatically installs and registers Matozanato's 4 MIT-licensed FL 2027 Sider Lua capacity modules (`fl26caps.lua`, `fl26regs2000.lua`, `fl26hdr255.lua`, `fl26slots465.lua`) whenever custom leagues (`ID 150+`) or >745 teams are saved, so a brand-new user on a clean FL 2027 install gets working custom leagues on the first try.
+- **Automatic kit cloning (`realUni.bin`) for new teams**: `Create new team` and `Create new league` (auto-cloned clubs) now clone `realUni.bin` kit descriptors into `livecpk` so newly created clubs immediately have working Home/Away/GK kits in-game.
+
 ## 0.2.10 (2026-12-09)
 - **Critical fix — New leagues now appear in-game (Select Team / Master League / Kick Off)**: `create_new_league()` now allocates `reg_id` from the **15 free native selectable regulation IDs** (`11, 60, 61, 62, 93, 94, 96, 98, 138, 139, 140, 143, 144, 145, 146`) that already have clean league rows in `FL_2027.exe`'s 165-row parameter table, instead of `12323+` (which the executable hid).
 

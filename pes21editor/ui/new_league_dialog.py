@@ -325,9 +325,12 @@ class NewLeagueDialog(QDialog):
                 n_new = int(self.spn_auto.value())
                 src_tid = tids[0] if tids else next(iter(self.session.db.teams.keys()))
                 prefix = nm[:16].strip()
+                out_root = self.session.profile.output_livecpk_dir()
                 for i in range(1, n_new + 1):
                     nt = self.session.db.create_new_team(src_tid, f"{prefix} Club {i:02d}", f"C{i:02d}", None)
                     tids.append(nt.id)
+                    if out_root:
+                        team_io.clone_team_kits(self.session.game_files, out_root, src_tid, nt.id)
 
             comp = self.session.db.create_new_league(
                 name=nm,

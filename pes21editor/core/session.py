@@ -250,6 +250,18 @@ class EditorSession:
         written = self.db.write_livecpk(target_root)
         if register_sider and self.profile.sider_dir and out_root is None:
             ensure_sider_livecpk_root(self.profile.sider_dir, self.profile.output_livecpk_name, bdir)
+            # Auto-install FL 2027 Sider Lua capacity modules if custom leagues/teams are present
+            needs_lua = (
+                self.profile.game_id == "fl2027"
+                and (any(cid >= 150 for cid in self.db.competitions) or len(self.db.teams) > 745)
+            )
+            if needs_lua:
+                caps_path = os.path.join(self.profile.sider_dir, "modules", "fl26caps.lua")
+                if not os.path.isfile(caps_path):
+                    try:
+                        install_fl27_leagues_engine(self.profile.sider_dir, backup_root=bdir)
+                    except Exception:
+                        pass
         self.db.dirty_tables.clear()
         return written
 

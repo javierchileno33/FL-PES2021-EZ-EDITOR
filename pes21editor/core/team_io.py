@@ -105,6 +105,34 @@ def restore_comp_logo(out_root: str, comp_id: int, backup_root: str | None = Non
     return removed
 
 
+def clone_team_kits(game_files, out_root: str, source_tid: int, new_tid: int) -> list[str]:
+    """Clone `realUni.bin` kit config files from `source_tid` to `new_tid` in livecpk so new teams have kits in-game."""
+    if not out_root:
+        return []
+    prefix = f"common/character0/model/character/uniform/team/{source_tid}/"
+    src_files = sorted(game_files.names(prefix))
+    if not src_files:
+        return []
+    dst_dir = os.path.join(
+        out_root, "common", "character0", "model", "character", "uniform", "team", str(new_tid)
+    )
+    os.makedirs(dst_dir, exist_ok=True)
+    written: list[str] = []
+    src_prefix = f"{source_tid}_"
+    dst_prefix = f"{new_tid}_"
+    for inner in src_files:
+        raw = game_files.read(inner)
+        if not raw:
+            continue
+        bn = inner.rsplit("/", 1)[-1]
+        new_bn = (dst_prefix + bn[len(src_prefix):]) if bn.startswith(src_prefix) else bn
+        dst_path = os.path.join(dst_dir, new_bn)
+        with open(dst_path, "wb") as fh:
+            fh.write(raw)
+        written.append(dst_path)
+    return written
+
+
 def export_player(player: PlayerRecord, dst_path: str) -> None:
     payload = {
         "format": "fl27player",
