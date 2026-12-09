@@ -209,7 +209,7 @@ class PlayerDialog(QDialog):
         legend = QLabel(POSITION_LEGEND_ES if is_es else POSITION_LEGEND_EN)
         legend.setWordWrap(True)
         legend.setStyleSheet(
-            "background-color: #1b222c; border: 1px solid #2b3441; border-radius: 6px; padding: 8px 10px; color: #9ec5fe;"
+            "background-color: #e8f1fb; border: 1px solid #b6d4fe; border-radius: 4px; padding: 6px 8px; color: #084298;"
         )
         outer.addWidget(legend)
 

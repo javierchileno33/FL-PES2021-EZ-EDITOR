@@ -192,6 +192,6 @@ def render_front_back(kit_img: Image.Image, lang: str = "es") -> Image.Image:
     d.line([(card_w // 2, 18), (card_w // 2, card_h - 18)], fill=(43, 52, 65, 255), width=1)
     lbl_front = "FRENTE" if lang == "es" else "FRONT"
     lbl_back = "ESPALDA" if lang == "es" else "BACK"
-    d.text((176 - len(lbl_front) * 3, 10), lbl_front, fill=(154, 167, 184, 255))
-    d.text((504 - len(lbl_back) * 3, 10), lbl_back, fill=(154, 167, 184, 255))
+    d.text((176 - len(lbl_front) * 3, 10), lbl_front, fill=(235, 240, 245, 255))
+    d.text((504 - len(lbl_back) * 3, 10), lbl_back, fill=(235, 240, 245, 255))
     return card

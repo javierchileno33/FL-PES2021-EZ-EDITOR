@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (2026-12-09)
+- Fixed text/background contrast for substitutes and starters in **Squad and tactics** (`#e8f5e9` starters, `#ffffff`/`#f4f6f9` substitutes, dark `#111111` text and high-contrast role colors), **Player Editor** positions legend, and **Kits** preview mode buttons / `FRONT`/`BACK` labels.
+- Added all 12 official tactical formation presets (`4-3-3 (4-1-2-3)`, `4-3-3 (4-2-1-3)`, `4-5-1 (4-2-3-1)`, `4-4-2 (4-2-2-2)`, `4-4-2 (4-3-1-2)`, `4-5-1 (4-1-4-1)`, `4-5-1 (4-3-2-1)`, `3-5-2 (3-2-3-2)`, `3-4-3 (3-2-2-3)`, `3-6-1 (3-2-4-1)`, `5-3-2 (5-2-1-2)`, `5-4-1 (5-2-2-1)`).
+
 ## 0.2.1 (2026-12-09)
 - Renamed the application and release executable to **FL/PES 2021 MEGAEDITOR** (`FL-PES.2021.MEGAEDITOR.<ver>.exe`).
 
