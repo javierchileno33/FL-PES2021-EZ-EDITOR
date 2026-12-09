@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.4 (2026-12-09)
+- **Tools > Create new league... (`NewLeagueDialog`)**: create brand-new custom domestic leagues directly in `Competition.bin`, `CompetitionRegulation.bin`, and `CompetitionEntry.bin` (with confederation, rules template, optional PNG logo imported to `emblemLc`, two-column club picker, and optional auto-cloning of placeholder clubs).
+
 ## 0.2.3 (2026-12-09)
 - **~10× faster startup & database loading** (~14.8 s → ~1.76 s on Football Life 2027 with 135,094 players and 5,239 teams):
   - Added `LazyPlayerDict` with vectorized `numpy` ID indexing and on-demand 68-byte bitfield parsing + zero-copy raw-buffer `Player.bin` serialization.

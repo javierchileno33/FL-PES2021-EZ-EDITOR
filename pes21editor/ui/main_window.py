@@ -26,6 +26,8 @@ from ..core.session import EditorSession
 from ..i18n import set_language, tr
 from .cups_tab import CupsTab
 from .kits_dialog import GameKitsDialog
+from .league_panel import LeaguePanel
+from .new_league_dialog import NewLeagueDialog
 from .new_team_dialog import NewTeamDialog
 from .selection_dialog import SelectionDialog
 from .settings_dialog import SettingsDialog
@@ -105,6 +107,10 @@ class MainWindow(QMainWindow):
         act_new_team = QAction("Create new team...", self)
         act_new_team.triggered.connect(self._open_new_team)
         m_tools.addAction(act_new_team)
+
+        act_new_league = QAction("Create new league...", self)
+        act_new_league.triggered.connect(self._open_new_league)
+        m_tools.addAction(act_new_league)
 
         m_tools.addSeparator()
         act_settings = QAction("Game & Sider folders (Settings)...", self)
@@ -216,6 +222,13 @@ class MainWindow(QMainWindow):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.teams_tab.refresh()
             self.transfers_tab.refresh()
+            self._update_title_and_status()
+
+    def _open_new_league(self) -> None:
+        dlg = NewLeagueDialog(self.session, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.teams_tab.refresh()
+            self.cups_tab.refresh()
             self._update_title_and_status()
 
     def _save_livecpk(self) -> None:

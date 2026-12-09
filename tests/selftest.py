@@ -92,10 +92,19 @@ def test_fl27_core_roundtrip() -> None:
         fslots[10].width = 55
         sess.update_formation(tid, 0, fslots)
 
-        # Rename competition, create new team, export/import player & team
+        # Rename competition, create new team, create new league, export/import player & team
         db.rename_competition(9, "Premier League Test")
         new_team = db.create_new_team(tid, "Nuevo Club 2027", "NC2", target_comp_id=9)
         assert new_team.id in db.teams and new_team.id in db.comp_teams[9]
+        new_league = db.create_new_league(
+            "Liga Uruguaya Test",
+            "URUGUAY_D1_LEAGUE",
+            conf=4,
+            template_cid=23,
+            team_ids=[new_team.id],
+            remove_from_other_league=False,
+        )
+        assert new_league.id in db.competitions and new_team.id in db.comp_teams[new_league.id]
 
         p_exp = os.path.join(tmp, "test.fl27player")
         team_io.export_player(p, p_exp)
@@ -106,11 +115,11 @@ def test_fl27_core_roundtrip() -> None:
 
         out_live = os.path.join(tmp, "livecpk_out")
         written = sess.save_livecpk(out_root=out_live, register_sider=False)
-        assert len(written) == 7, written
+        assert len(written) == 8, written
 
-        # Copy non-written tables (Country, Competition, Stadium) into temp pesdb and reload
+        # Copy non-written tables (Country, Stadium) into temp pesdb and reload
         out_pesdb = os.path.join(out_live, "common", "etc", "pesdb")
-        for tbl in ("Country", "Competition", "Stadium"):
+        for tbl in ("Country", "Stadium"):
             dst = os.path.join(out_pesdb, f"{tbl}.bin")
             if not os.path.exists(dst):
                 raw_tbl = sess.game_files.read(f"common/etc/pesdb/{tbl}.bin")
@@ -124,6 +133,10 @@ def test_fl27_core_roundtrip() -> None:
         assert db2.teams[tid].stadium_id == 7
         assert db2.teams[new_team.id].name == "Nuevo Club 2027"
         assert db2.competitions[9].name_en == "Premier League Test"
+        assert new_league.id in db2.competitions
+        assert db2.competitions[new_league.id].name_en == "Liga Uruguaya Test"
+        assert db2.competitions[new_league.id].is_league
+        assert new_team.id in db2.comp_teams[new_league.id]
         assert db2.players[pid].name == "Jugador Prueba"
         assert db2.players[pid].shirt_name == "PRUEBA"
         assert db2.players[pid].age == 24
@@ -194,6 +207,7 @@ def test_gui_offscreen() -> None:
     from PySide6.QtWidgets import QApplication
     from pes21editor.ui.kits_dialog import GameKitsDialog
     from pes21editor.ui.main_window import MainWindow
+    from pes21editor.ui.new_league_dialog import NewLeagueDialog
     from pes21editor.ui.new_team_dialog import NewTeamDialog
     from pes21editor.ui.player_dialog import PlayerDialog
     from pes21editor.ui.selection_dialog import SelectionDialog
@@ -228,6 +242,9 @@ def test_gui_offscreen() -> None:
     ntd = NewTeamDialog(sess, win)
     ntd.close()
 
+    nld = NewLeagueDialog(sess, win)
+    nld.close()
+
     sd = SettingsDialog(cfg, prof, win)
     sd.close()
 
@@ -248,6 +265,7 @@ if __name__ == "__main__":
         import pes21editor.ui.kits_dialog  # noqa: F401
         import pes21editor.ui.league_panel  # noqa: F401
         import pes21editor.ui.main_window  # noqa: F401
+        import pes21editor.ui.new_league_dialog  # noqa: F401
         import pes21editor.ui.new_team_dialog  # noqa: F401
         import pes21editor.ui.player_dialog  # noqa: F401
         import pes21editor.ui.selection_dialog  # noqa: F401

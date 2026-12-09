@@ -530,6 +530,7 @@ class PesDatabase:
         self.countries: dict[int, list[str]] = {}
         self.stadiums: dict[int, str] = {}
         self.competitions: dict[int, CompetitionRecord] = {}
+        self._comp_order: list[int] = []
         self._reg_records: list[bytearray] = []
         self._orig_comp_names: dict[int, tuple[str, str]] = {}
         self.comp_entries: list[CompetitionEntryRecord] = []
@@ -656,6 +657,7 @@ class PesDatabase:
                     raw=r,
                 )
                 self._orig_comp_names[cid] = (nm_en, nm_es)
+                self._comp_order.append(cid)
 
         ent_raw = self._read_table("CompetitionEntry")
         if ent_raw:
@@ -1096,6 +1098,104 @@ class PesDatabase:
             self.rebuild_indexes()
         return new_team
 
+    def next_free_comp_id(self) -> int:
+        """Allocate a free competition ID (prefers 150..254 for 1-byte compatibility, then max+1)."""
+        for cand in range(150, 255):
+            if cand not in self.competitions:
+                return cand
+        return max(self.competitions.keys(), default=150) + 1
+
+    def create_new_league(
+        self,
+        name: str,
+        code: str,
+        conf: int = 2,
+        template_cid: int | None = None,
+        team_ids: list[int] | None = None,
+        remove_from_other_league: bool = True,
+    ) -> CompetitionRecord:
+        """Create a brand-new domestic league in Competition.bin, CompetitionRegulation.bin, and CompetitionEntry.bin."""
+        nm = name.strip()
+        if not nm:
+            raise ValueError("League name cannot be empty")
+        clean_code = re.sub(r"[^A-Z0-9_]", "_", code.strip().upper())[:27].strip("_")
+        if not clean_code:
+            clean_code = re.sub(r"[^A-Z0-9_]", "_", nm.upper())[:27].strip("_") or "CUSTOM_LEAGUE"
+
+        new_cid = self.next_free_comp_id()
+
+        # Pick template domestic league
+        tpl_comp = self.competitions.get(template_cid) if template_cid is not None else None
+        if tpl_comp is None:
+            tpl_comp = next(
+                (c for c in self.competitions.values() if c.is_league and c.conf == conf and len(c.raw) == COMP_REC),
+                None,
+            ) or next(
+                (c for c in self.competitions.values() if c.is_league and len(c.raw) == COMP_REC),
+                None,
+            )
+
+        # Build 36-byte Competition.bin record
+        if tpl_comp is not None and len(tpl_comp.raw) == COMP_REC:
+            c_raw = bytearray(tpl_comp.raw)
+        else:
+            c_raw = bytearray(COMP_REC)
+            c_raw[0:3] = b"\x64\xc8\x00"
+        c_raw[4] = 0  # parent = 0 (top-level domestic league)
+        c_raw[5] = new_cid & 0xFF
+        c_raw[6] = (c_raw[6] & 0xF0) | (conf & 0x0F)
+        c_raw[7] = (new_cid >> 8) & 0xFF
+        _write_cstr(c_raw, 8, 28, clean_code)
+
+        comp = CompetitionRecord(
+            id=new_cid,
+            code=clean_code,
+            name=nm,
+            name_es=nm,
+            name_en=nm,
+            conf=conf & 0x0F,
+            flags=c_raw[6],
+            parent=0,
+            area=c_raw[3] >> 3,
+            reg_types={4},
+            raw=bytes(c_raw),
+        )
+        self.competitions[new_cid] = comp
+        self._comp_order.append(new_cid)
+        self._orig_comp_names[new_cid] = (nm, nm)
+        self.dirty_tables.add("Competition")
+
+        # Clone CompetitionRegulation.bin record (reg_type = 4, league)
+        tpl_reg = None
+        if tpl_comp is not None:
+            for r in self._reg_records:
+                if (r[8] | (r[0x910] << 8)) == tpl_comp.id and r[9] == 4:
+                    tpl_reg = r
+                    break
+        if tpl_reg is None:
+            tpl_reg = next((r for r in self._reg_records if r[9] == 4), None)
+
+        reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
+        max_reg_id = max((struct.unpack_from("<H", r, 2)[0] for r in self._reg_records), default=200)
+        struct.pack_into("<H", reg_buf, 2, (max_reg_id + 1) & 0xFFFF)
+        reg_buf[8] = new_cid & 0xFF
+        reg_buf[9] = 4  # league
+        reg_buf[11] = max(2, min(255, len(team_ids) if team_ids else 16))
+        reg_buf[0x910] = (new_cid >> 8) & 0xFF
+        for slot in (2, 4, 5, 6, 7, 8):
+            _write_cstr(reg_buf, 0x14 + slot * 115, 115, nm)
+        self._reg_records.append(reg_buf)
+        self.dirty_tables.add("CompetitionRegulation")
+
+        # Register teams in CompetitionEntry.bin
+        if team_ids:
+            for tid in team_ids:
+                if tid in self.teams:
+                    self.add_team_to_comp(tid, new_cid, remove_from_other_league=remove_from_other_league)
+        else:
+            self.rebuild_indexes()
+        return comp
+
     # --- Serialization ---
 
     def serialize_table(self, name: str) -> bytes:
@@ -1106,6 +1206,8 @@ class PesDatabase:
             raw = self.players.to_raw_bytes()
         elif name == "PlayerAssignment":
             raw = b"".join(a.to_bytes() for a in self.assignments)
+        elif name == "Competition":
+            raw = b"".join(self.competitions[cid].raw for cid in self._comp_order if cid in self.competitions)
         elif name == "CompetitionEntry":
             raw = b"".join(e.to_bytes() for e in self.comp_entries)
         elif name == "CompetitionRegulation":
@@ -1151,6 +1253,7 @@ class PesDatabase:
                 "Team",
                 "Player",
                 "PlayerAssignment",
+                "Competition",
                 "CompetitionEntry",
                 "CompetitionRegulation",
                 "Tactics",
