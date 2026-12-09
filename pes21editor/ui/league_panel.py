@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from ..config import BACKUP_DIR
 from ..core import ftex, team_io
+from ..core.pesdb import COMP_AREAS
 from ..core.session import EditorSession
 from ..i18n import get_language
 from .theme import pil_to_qpixmap
@@ -122,6 +123,14 @@ class LeaguePanel(QWidget):
         row1.addWidget(self.btn_reset)
         row1.addWidget(self.btn_del_league)
         s_lay.addLayout(row1)
+
+        row_flag = QHBoxLayout()
+        row_flag.addWidget(QLabel("Country / Flag in-game:"))
+        self.cmb_area = QComboBox()
+        for area_id, area_label in COMP_AREAS:
+            self.cmb_area.addItem(f"{area_label} (area {area_id})", area_id)
+        row_flag.addWidget(self.cmb_area, 1)
+        s_lay.addLayout(row_flag)
 
         self.lbl_comp_info = QLabel(" ")
         self.lbl_comp_info.setStyleSheet("color: #444444;")
@@ -256,6 +265,9 @@ class LeaguePanel(QWidget):
 
         lang = get_language()
         self.ed_name.setText(comp.display_name(lang))
+        aidx = self.cmb_area.findData(comp.area)
+        if aidx >= 0:
+            self.cmb_area.setCurrentIndex(aidx)
         tids = self.session.db.comp_teams.get(cid, [])
         self.lbl_comp_info.setText(f"ID: {cid}   |   Code: {comp.code}   |   Teams: {len(tids)}")
         self.lbl_struct_info.setText(f"{len(tids)} teams in {comp.display_name(lang)} (use Move up/down or Sort A-Z)")
@@ -308,6 +320,9 @@ class LeaguePanel(QWidget):
         if not nm:
             return
         self.session.db.rename_competition(self._current_cid, nm)
+        area_val = self.cmb_area.currentData()
+        if area_val is not None:
+            self.session.db.set_competition_area(self._current_cid, int(area_val))
         self._populate_combo()
         self.show_competition(self._current_cid)
         self.league_changed.emit()

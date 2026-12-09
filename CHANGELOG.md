@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7 (2026-12-09)
+- **League Country / Flag selector (`Competition.bin` byte `+3` `area`)**: pick the country flag displayed next to any league in-game, both in **Tools > Create new league...** and in the inline **LeaguePanel**.
+- **`sider.ini` top-priority enforcement**: `File > Save` now ensures `cpk.root = ".\livecpk\PES21EditorAIo"` is placed **first** in `sider.ini` so other livecpk folders (such as `FLOTPE`) cannot shadow your edited `pesdb` tables.
+- **One-click `Reset EDIT00000000` (with automatic backup)**: added **Tools > Reset EDIT00000000 (backup & regenerate in-game)...** and an automatic prompt after saving `Competition*.bin` changes so Football Life 2027 regenerates its edit cache and displays new leagues.
+
 ## 0.2.6 (2026-12-09)
 - **Delete teams, leagues, and cups**:
   - **Delete team** button and right-click context menu in **Teams** (cleanly removes the club from `Team.bin`, `PlayerAssignment.bin`, `CompetitionEntry.bin`, `Tactics.bin`, and `TacticsFormation.bin`).

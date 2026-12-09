@@ -11,9 +11,10 @@ from .pesdb import PesDatabase
 
 
 def ensure_sider_livecpk_root(sider_dir: str, folder_name: str, backup_root: str | None = None) -> bool:
-    """Ensure `cpk.root = ".\\livecpk\\<folder_name>"` is registered first in sider.ini.
+    """Ensure `cpk.root = ".\\livecpk\\<folder_name>"` is registered FIRST in sider.ini.
 
-    Returns True if sider.ini was updated, False if already present or sider.ini does not exist.
+    If it already exists below another `cpk.root` (such as FLOTPE), moves it to the top so
+    saved pesdb tables are never shadowed by older overrides.
     """
     if not sider_dir:
         return False
@@ -23,26 +24,37 @@ def ensure_sider_livecpk_root(sider_dir: str, folder_name: str, backup_root: str
     target_line = f'cpk.root = ".\\livecpk\\{folder_name}"'
     with open(ini_path, encoding="utf-8", errors="replace") as fh:
         lines = fh.readlines()
-    for line in lines:
+
+    first_cpk_idx = None
+    existing_idx = None
+    for i, line in enumerate(lines):
         s = line.strip()
-        if not s.startswith(";") and folder_name.lower() in s.lower() and "cpk.root" in s.lower():
-            return False
+        if not s or s.startswith(";"):
+            continue
+        if s.lower().startswith("cpk.root"):
+            if first_cpk_idx is None:
+                first_cpk_idx = i
+            if folder_name.lower() in s.lower():
+                existing_idx = i
+
+    if existing_idx is not None and existing_idx == first_cpk_idx:
+        return False
 
     backup.make_backup(ini_path, backup_root)
-    insert_idx = None
-    for i, line in enumerate(lines):
-        if line.strip().lower().startswith("cpk.root"):
-            insert_idx = i
-            break
-    if insert_idx is None:
-        for i, line in enumerate(lines):
-            if line.strip().lower().startswith("livecpk.enabled"):
-                insert_idx = i + 1
-                break
-    if insert_idx is None:
-        lines.append("\n" + target_line + "\n")
+    if existing_idx is not None:
+        line_to_move = lines.pop(existing_idx)
+        lines.insert(first_cpk_idx if first_cpk_idx is not None else 0, line_to_move)
     else:
-        lines.insert(insert_idx, target_line + "\n")
+        insert_idx = first_cpk_idx
+        if insert_idx is None:
+            for i, line in enumerate(lines):
+                if line.strip().lower().startswith("livecpk.enabled"):
+                    insert_idx = i + 1
+                    break
+        if insert_idx is None:
+            lines.append("\n" + target_line + "\n")
+        else:
+            lines.insert(insert_idx, target_line + "\n")
     with open(ini_path, "w", encoding="utf-8") as fh:
         fh.writelines(lines)
     return True
@@ -204,3 +216,14 @@ class EditorSession:
         self.modified_squads.clear()
         self.modified_tactics.clear()
         return saved
+
+    def reset_edit_file(self) -> str | None:
+        """Back up and remove EDIT00000000 so Football Life regenerates it with new leagues/competitions."""
+        ef_path = self.profile.edit_file
+        if not ef_path or not os.path.isfile(ef_path):
+            return None
+        bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
+        bak = backup.make_backup(ef_path, bdir)
+        os.remove(ef_path)
+        self.edit_file = None
+        return bak

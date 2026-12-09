@@ -67,6 +67,34 @@ SKILL_BITS = (
     502, 491, 504, 517, 503, 530, 492, 516, 486, 489, 531, 526, 510, 529, 447, 520,
 )
 
+# Competition.bin byte +3 (`area = r[3] >> 3`): controls the country flag displayed next to a league in-game.
+COMP_AREAS: tuple[tuple[int, str], ...] = (
+    (1, "International / Continental"),
+    (2, "England"),
+    (3, "France"),
+    (4, "Spain"),
+    (5, "Italy"),
+    (6, "Portugal"),
+    (7, "Netherlands"),
+    (8, "Belgium"),
+    (9, "Russia"),
+    (10, "Greece"),
+    (11, "Switzerland"),
+    (12, "Denmark"),
+    (15, "Scotland"),
+    (16, "Brazil"),
+    (17, "Argentina"),
+    (18, "Chile"),
+    (19, "Colombia"),
+    (21, "China"),
+    (22, "Germany"),
+    (23, "United States"),
+    (24, "Japan"),
+    (26, "Custom / Other"),
+    (27, "Turkey"),
+    (28, "Saudi Arabia"),
+)
+
 PLAYING_STYLES = (
     "None", "Goal Poacher", "Dummy Runner", "Fox in the Box", "Prolific Winger",
     "Classic No. 10", "Hole Player", "Box-to-Box", "Anchor Man", "The Destroyer",
@@ -1113,6 +1141,7 @@ class PesDatabase:
         template_cid: int | None = None,
         team_ids: list[int] | None = None,
         remove_from_other_league: bool = True,
+        area: int | None = None,
     ) -> CompetitionRecord:
         """Create a brand-new domestic league in Competition.bin, CompetitionRegulation.bin, and CompetitionEntry.bin."""
         nm = name.strip()
@@ -1141,6 +1170,8 @@ class PesDatabase:
         else:
             c_raw = bytearray(COMP_REC)
             c_raw[0:3] = b"\x64\xc8\x00"
+        if area is not None:
+            c_raw[3] = ((area & 0x1F) << 3) | (c_raw[3] & 0x07)
         c_raw[4] = 0  # parent = 0 (top-level domestic league)
         c_raw[5] = new_cid & 0xFF
         c_raw[6] = (c_raw[6] & 0xF0) | (conf & 0x0F)
@@ -1197,6 +1228,18 @@ class PesDatabase:
         else:
             self.rebuild_indexes()
         return comp
+
+    def set_competition_area(self, comp_id: int, area: int) -> bool:
+        """Set country/flag `area` (0..31) in Competition.bin byte +3 (`area << 3`)."""
+        comp = self.competitions.get(comp_id)
+        if comp is None or len(comp.raw) != COMP_REC:
+            return False
+        buf = bytearray(comp.raw)
+        buf[3] = ((area & 0x1F) << 3) | (buf[3] & 0x07)
+        comp.raw = bytes(buf)
+        comp.area = area & 0x1F
+        self.dirty_tables.add("Competition")
+        return True
 
     def _find_league_reg(self, comp_id: int) -> bytearray | None:
         for r in self._reg_records:

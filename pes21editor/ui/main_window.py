@@ -117,6 +117,10 @@ class MainWindow(QMainWindow):
         act_settings.triggered.connect(self._open_settings)
         m_tools.addAction(act_settings)
 
+        act_reset_edit = QAction("Reset EDIT00000000 (backup & regenerate in-game)...", self)
+        act_reset_edit.triggered.connect(self._reset_edit_file)
+        m_tools.addAction(act_reset_edit)
+
         m_tools.addSeparator()
         act_dec = QAction("Decrypt a save file...", self)
         act_dec.triggered.connect(self._decrypt_save)
@@ -231,6 +235,52 @@ class MainWindow(QMainWindow):
             self.cups_tab.refresh()
             self._update_title_and_status()
 
+    def _maybe_prompt_reset_edit(self, written_tables: list[str]) -> None:
+        if not any(
+            os.path.basename(p) in ("Competition.bin", "CompetitionRegulation.bin", "CompetitionEntry.bin")
+            for p in written_tables
+        ):
+            return
+        ef_path = self.session.profile.edit_file
+        if not ef_path or not os.path.isfile(ef_path):
+            return
+        ans = QMessageBox.question(
+            self,
+            "Reset EDIT00000000?",
+            "You modified league/competition structure (Competition*.bin).\n\n"
+            "Football Life 2027 caches leagues inside EDIT00000000 and may hide new leagues "
+            "until EDIT00000000 is regenerated in-game.\n\n"
+            "Back up and remove EDIT00000000 now so the game regenerates it on next launch?",
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            bak = self.session.reset_edit_file()
+            self._build_menus()
+            self._update_title_and_status()
+            QMessageBox.information(
+                self,
+                "EDIT00000000 reset",
+                f"EDIT00000000 was backed up to:\n{bak}\n\n"
+                "Launch the game via FL 2027 start.exe (with Sider) and enter Edit Mode to regenerate it.",
+            )
+
+    def _reset_edit_file(self) -> None:
+        ef_path = self.session.profile.edit_file
+        if not ef_path or not os.path.isfile(ef_path):
+            QMessageBox.information(self, "Reset EDIT00000000", "No EDIT00000000 file currently exists.")
+            return
+        ans = QMessageBox.question(
+            self,
+            "Reset EDIT00000000",
+            f"Back up and remove:\n{ef_path}\n\n"
+            "The game will regenerate a fresh EDIT00000000 from your Sider livecpk database on next launch.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        bak = self.session.reset_edit_file()
+        self._build_menus()
+        self._update_title_and_status()
+        QMessageBox.information(self, "Reset EDIT00000000", f"Backed up to:\n{bak}")
+
     def _save_livecpk(self) -> None:
         try:
             written = self.session.save_livecpk()
@@ -243,6 +293,7 @@ class MainWindow(QMainWindow):
                 "Save",
                 "Saved to Sider livecpk:\n" + "\n".join(written),
             )
+            self._maybe_prompt_reset_edit(written)
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
 
@@ -273,6 +324,8 @@ class MainWindow(QMainWindow):
             if self.session.db.dirty_tables:
                 written = self.session.save_livecpk()
                 lines.extend(written)
+            else:
+                written = []
             if self.session.edit_file is not None and (
                 self.session.modified_players
                 or self.session.modified_teams
@@ -285,6 +338,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Save", "No pending changes to save.")
             else:
                 QMessageBox.information(self, "Save", "Saved:\n" + "\n".join(lines))
+                self._maybe_prompt_reset_edit(written)
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
 

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from ..config import BACKUP_DIR
 from ..core import team_io
+from ..core.pesdb import COMP_AREAS
 from ..core.session import EditorSession
 from ..i18n import get_language
 from .theme import pil_to_qpixmap
@@ -80,6 +81,11 @@ class NewLeagueDialog(QDialog):
         for cid_val, label in CONFEDERATIONS:
             self.cmb_conf.addItem(label, cid_val)
         form.addRow("Confederation:", self.cmb_conf)
+
+        self.cmb_area = QComboBox()
+        for area_id, area_label in COMP_AREAS:
+            self.cmb_area.addItem(f"{area_label} (area {area_id})", area_id)
+        form.addRow("Country / Flag in-game:", self.cmb_area)
 
         self.cmb_tpl = QComboBox()
         lang = get_language()
@@ -330,6 +336,7 @@ class NewLeagueDialog(QDialog):
                 template_cid=int(tpl_cid) if tpl_cid is not None else None,
                 team_ids=tids,
                 remove_from_other_league=self.chk_move.isChecked(),
+                area=int(self.cmb_area.currentData()) if self.cmb_area.currentData() is not None else None,
             )
             self.created_cid = comp.id
 
