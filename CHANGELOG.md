@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.12 (2026-12-09)
+- **Fixed BC7 (`fmt = 10 / 11`) FTEX kit decoding**: modern Sider/FL kits compressed in BC7 (`1 B/px`) were previously decoded as DXT5, producing pink/noisy artifacts in the Kits preview. Added DDS `DX10` (`DXGI_FORMAT_BC7_UNORM` / `BC4` / `BC5` / `DXT3`) support in `ftex.py`.
+
 ## 0.2.11 (2026-12-09)
 - **Zero-config fresh-install workflow**: `File > Save` now automatically installs and registers Matozanato's 4 MIT-licensed FL 2027 Sider Lua capacity modules (`fl26caps.lua`, `fl26regs2000.lua`, `fl26hdr255.lua`, `fl26slots465.lua`) whenever custom leagues (`ID 150+`) or >745 teams are saved, so a brand-new user on a clean FL 2027 install gets working custom leagues on the first try.
 - **Automatic kit cloning (`realUni.bin`) for new teams**: `Create new team` and `Create new league` (auto-cloned clubs) now clone `realUni.bin` kit descriptors into `livecpk` so newly created clubs immediately have working Home/Away/GK kits in-game.
