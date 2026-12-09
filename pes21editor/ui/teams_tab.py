@@ -222,10 +222,14 @@ class TeamsTab(QWidget):
         self.btn_swap.clicked.connect(self._swap_club)
         self.btn_move = QPushButton("Move to league...")
         self.btn_move.clicked.connect(self._move_club)
+        self.btn_del_team = QPushButton("Delete team")
+        self.btn_del_team.setStyleSheet("color: #b91c1c;")
+        self.btn_del_team.clicked.connect(self._delete_team)
         io_row.addWidget(self.btn_exp_team)
         io_row.addWidget(self.btn_imp_team)
         io_row.addWidget(self.btn_swap)
         io_row.addWidget(self.btn_move)
+        io_row.addWidget(self.btn_del_team)
         io_row.addStretch()
         i_lay.addLayout(io_row)
         mid.addWidget(grp_info, 1)
@@ -781,6 +785,32 @@ class TeamsTab(QWidget):
                 self._show_team(tid)
                 self.data_changed.emit()
 
+    def _delete_team(self) -> None:
+        if self._current_tid is None:
+            return
+        tid = self._current_tid
+        team = self.session.db.teams.get(tid)
+        if team is None:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Delete team",
+            f"Delete '{team.name}' (ID {tid}) from Team.bin, squads, leagues and tactics?\n\n"
+            "Its players will become free agents (if not in another team).\n"
+            "Changes take effect after File > Save.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        if self.session.db.delete_team(tid):
+            self._current_tid = None
+            self._icon_cache.pop(tid, None)
+            self._fill_list()
+            self.tbl_squad.setRowCount(0)
+            self.ed_name.setText("")
+            self.ed_short.setText("")
+            self.lbl_info.setText("Team deleted.")
+            self.data_changed.emit()
+
     def _show_context_menu(self, pos) -> None:
         it = self.lst.itemAt(pos)
         if it is None or it.data(ROLE_KIND) != "team":
@@ -799,6 +829,8 @@ class TeamsTab(QWidget):
         a_swap.triggered.connect(self._swap_club)
         a_move = QAction("Move to another league...", self)
         a_move.triggered.connect(self._move_club)
+        a_del = QAction("Delete team...", self)
+        a_del.triggered.connect(self._delete_team)
         menu.addAction(a_tac)
         menu.addAction(a_kits)
         menu.addSeparator()
@@ -807,6 +839,8 @@ class TeamsTab(QWidget):
         menu.addSeparator()
         menu.addAction(a_swap)
         menu.addAction(a_move)
+        menu.addSeparator()
+        menu.addAction(a_del)
         menu.exec(self.lst.viewport().mapToGlobal(pos))
 
     def _on_league_panel_changed(self) -> None:

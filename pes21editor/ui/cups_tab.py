@@ -79,8 +79,12 @@ class CupsTab(QWidget):
         self.btn_apply.clicked.connect(self._apply_name)
         self.btn_reset = QPushButton("Reset name")
         self.btn_reset.clicked.connect(self._reset_name)
+        self.btn_del_cup = QPushButton("Delete cup")
+        self.btn_del_cup.setStyleSheet("color: #b91c1c;")
+        self.btn_del_cup.clicked.connect(self._delete_cup)
         row.addWidget(self.btn_apply)
         row.addWidget(self.btn_reset)
+        row.addWidget(self.btn_del_cup)
         s_lay.addLayout(row)
 
         self.lbl_info = QLabel(" ")
@@ -227,6 +231,27 @@ class CupsTab(QWidget):
         self.session.db.reset_competition_name(self._current_cid)
         self._fill_cups()
         self.data_changed.emit()
+
+    def _delete_cup(self) -> None:
+        if self._current_cid is None:
+            return
+        cid = self._current_cid
+        comp = self.session.db.competitions.get(cid)
+        if comp is None:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Delete cup",
+            f"Delete cup '{comp.display_name(get_language())}' (ID {cid})?\n\n"
+            "Participant clubs will NOT be deleted.\n"
+            "Changes take effect after File > Save.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        if self.session.db.delete_competition(cid):
+            self._current_cid = None
+            self._fill_cups()
+            self.data_changed.emit()
 
     def _export_logo(self) -> None:
         if self._current_cid is None:

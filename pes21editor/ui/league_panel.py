@@ -115,8 +115,12 @@ class LeaguePanel(QWidget):
         self.btn_apply.clicked.connect(self._apply_name)
         self.btn_reset = QPushButton("Reset name")
         self.btn_reset.clicked.connect(self._reset_name)
+        self.btn_del_league = QPushButton("Delete league")
+        self.btn_del_league.setStyleSheet("color: #b91c1c;")
+        self.btn_del_league.clicked.connect(self._delete_league)
         row1.addWidget(self.btn_apply)
         row1.addWidget(self.btn_reset)
+        row1.addWidget(self.btn_del_league)
         s_lay.addLayout(row1)
 
         self.lbl_comp_info = QLabel(" ")
@@ -315,6 +319,31 @@ class LeaguePanel(QWidget):
         self._populate_combo()
         self.show_competition(self._current_cid)
         self.league_changed.emit()
+
+    def _delete_league(self) -> None:
+        if self._current_cid is None:
+            return
+        cid = self._current_cid
+        comp = self.session.db.competitions.get(cid)
+        if comp is None:
+            return
+        t_cnt = len(self.session.db.comp_teams.get(cid, []))
+        ans = QMessageBox.question(
+            self,
+            "Delete league",
+            f"Delete league '{comp.display_name(get_language())}' (ID {cid})?\n\n"
+            f"Its {t_cnt} clubs will NOT be deleted — they will simply become unassigned.\n"
+            "Changes take effect after File > Save.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        if self.session.db.delete_competition(cid):
+            self._current_cid = None
+            self._populate_combo()
+            if self.cmb_comp.count() > 0:
+                self._current_cid = int(self.cmb_comp.currentData())
+            self._refresh_current()
+            self.league_changed.emit()
 
     def _export_logo(self) -> None:
         if self._current_cid is None:

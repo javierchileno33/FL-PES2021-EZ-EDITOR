@@ -147,6 +147,11 @@ def test_fl27_core_roundtrip() -> None:
         assert db2.get_promotion_relegation(new_league.id) == (23, None)
         assert new_cup.id in db2.competitions and db2.competitions[new_cup.id].name_en == "Copa Uruguay Test"
         assert new_team.id in db2.comp_teams[new_cup.id]
+        # Verify delete_team and delete_competition cleanly remove records & links
+        assert db2.delete_team(new_team.id) and new_team.id not in db2.teams
+        assert db2.delete_competition(new_cup.id) and new_cup.id not in db2.competitions
+        assert db2.delete_competition(new_league.id) and new_league.id not in db2.competitions
+        assert db2.get_promotion_relegation(23) == (None, None)
         assert db2.players[pid].name == "Jugador Prueba"
         assert db2.players[pid].shirt_name == "PRUEBA"
         assert db2.players[pid].age == 24

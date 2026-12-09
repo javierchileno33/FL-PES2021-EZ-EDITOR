@@ -1177,7 +1177,9 @@ class PesDatabase:
 
         reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
         max_reg_id = max((struct.unpack_from("<H", r, 2)[0] for r in self._reg_records), default=200)
+        struct.pack_into("<H", reg_buf, 0, 0)  # never inherit template's lower_reg_id
         struct.pack_into("<H", reg_buf, 2, (max_reg_id + 1) & 0xFFFF)
+        struct.pack_into("<H", reg_buf, 4, 0)  # never inherit template's upper_reg_id
         reg_buf[8] = new_cid & 0xFF
         reg_buf[9] = 4  # league
         reg_buf[11] = max(2, min(255, len(team_ids) if team_ids else 16))
@@ -1352,6 +1354,65 @@ class PesDatabase:
         if not tids:
             self.rebuild_indexes()
         return comp
+
+    def delete_team(self, team_id: int) -> bool:
+        """Delete a team and clean up its assignments, competition entries, and tactics."""
+        if team_id not in self.teams:
+            return False
+        del self.teams[team_id]
+        self._team_order = [tid for tid in self._team_order if tid != team_id]
+        self.dirty_tables.add("Team")
+
+        # Remove squad assignments (players become free agents if not in another team)
+        before_a = len(self.assignments)
+        self.assignments = [a for a in self.assignments if a.team_id != team_id]
+        if len(self.assignments) != before_a:
+            self.dirty_tables.add("PlayerAssignment")
+
+        # Remove competition entries & re-pack affected slots
+        affected_comps = {e.comp_id for e in self.comp_entries if e.team_id == team_id}
+        if affected_comps:
+            self.comp_entries = [e for e in self.comp_entries if e.team_id != team_id]
+            for cid in affected_comps:
+                rem = sorted((e for e in self.comp_entries if e.comp_id == cid), key=lambda x: x.slot)
+                for idx, e in enumerate(rem):
+                    e.slot = idx
+            self.dirty_tables.add("CompetitionEntry")
+
+        # Remove tactics & formation entries
+        key = self._tactics_by_team.pop(team_id, None)
+        if key is not None:
+            self.tactics_rows = [(k, club, s) for k, club, s in self.tactics_rows if club != team_id]
+            self.formations.pop(key, None)
+            self._formation_raw_order = [k for k in self._formation_raw_order if k != key]
+            self.dirty_tables.add("Tactics")
+            self.dirty_tables.add("TacticsFormation")
+
+        self.rebuild_indexes()
+        return True
+
+    def delete_competition(self, comp_id: int) -> bool:
+        """Delete a league or cup from Competition.bin, CompetitionRegulation.bin, and CompetitionEntry.bin."""
+        if comp_id not in self.competitions:
+            return False
+        self.unlink_promotion_relegation(comp_id)
+        del self.competitions[comp_id]
+        self._comp_order = [cid for cid in self._comp_order if cid != comp_id]
+        self._orig_comp_names.pop(comp_id, None)
+        self.dirty_tables.add("Competition")
+
+        before_r = len(self._reg_records)
+        self._reg_records = [r for r in self._reg_records if (r[8] | (r[0x910] << 8)) != comp_id]
+        if len(self._reg_records) != before_r:
+            self.dirty_tables.add("CompetitionRegulation")
+
+        before_e = len(self.comp_entries)
+        self.comp_entries = [e for e in self.comp_entries if e.comp_id != comp_id]
+        if len(self.comp_entries) != before_e:
+            self.dirty_tables.add("CompetitionEntry")
+
+        self.rebuild_indexes()
+        return True
 
     # --- Serialization ---
 

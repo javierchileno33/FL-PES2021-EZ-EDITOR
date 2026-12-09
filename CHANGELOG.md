@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6 (2026-12-09)
+- **Delete teams, leagues, and cups**:
+  - **Delete team** button and right-click context menu in **Teams** (cleanly removes the club from `Team.bin`, `PlayerAssignment.bin`, `CompetitionEntry.bin`, `Tactics.bin`, and `TacticsFormation.bin`).
+  - **Delete league** button in the inline **LeaguePanel** and **Delete cup** button in **Cups** (automatically unlinks any D1 ↔ D2 promotion/relegation references and cleans `Competition.bin`, `CompetitionRegulation.bin`, and `CompetitionEntry.bin` without deleting clubs).
+
 ## 0.2.5 (2026-12-09)
 - **Promotion / Relegation (`D1 ↔ D2`) linking**: link or unlink any two domestic leagues via `CompetitionRegulation.bin` (`+0 lower_reg_id`, `+2 reg_id`, `+4 upper_reg_id`) and shared country `area` byte in `Competition.bin`, available both inside **Create new league** and in the inline **LeaguePanel** (`Link D2 below...` / `Unlink`).
 - **Automatic Domestic Cup creation**: option in **Tools > Create new league...** to automatically generate a knockout domestic cup (`reg_type = 3`) populated with the new league's clubs (and any linked D1/D2 division's clubs).
