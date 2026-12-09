@@ -134,7 +134,11 @@ class _KitSourcePane(QWidget):
     def _render(self) -> None:
         if self._current_img is None:
             return
-        img = render_front_back(self._current_img) if self._view_mode == "2d" else self._current_img
+        img = (
+            render_front_back(self._current_img)
+            if self._view_mode == "2d"
+            else self._current_img.convert("RGB")
+        )
         pm = pil_to_qpixmap(img).scaled(
             max(480, self.lbl_preview.width() - 12),
             max(320, self.lbl_preview.height() - 12),

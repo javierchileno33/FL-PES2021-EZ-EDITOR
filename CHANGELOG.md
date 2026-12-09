@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.13 (2026-12-09)
+- **Fixed black preview on BC7 (`fmt = 11`) kits with `alpha = 0`**: stripped the FTEX alpha channel (`convert("RGB")`) before `LANCZOS` resizing in both 2D Front/Back and Full UV preview modes so BC7 kits (e.g., Deportes Santa Cruz, Cobreloa) render in full original colors.
+
 ## 0.2.12 (2026-12-09)
 - **Fixed BC7 (`fmt = 10 / 11`) FTEX kit decoding**: modern Sider/FL kits compressed in BC7 (`1 B/px`) were previously decoded as DXT5, producing pink/noisy artifacts in the Kits preview. Added DDS `DX10` (`DXGI_FORMAT_BC7_UNORM` / `BC4` / `BC5` / `DXT3`) support in `ftex.py`.
 
