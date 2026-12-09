@@ -354,3 +354,41 @@ class EditFile:
         with open(target, "wb") as fh:
             fh.write(blob)
         return target
+
+
+def decrypt_save_file(src_path: str, dst_path: str, key_blob: bytes) -> int:
+    """Decrypt any FL 2027 / PES 2021 save file (EDIT00000000, SYSTEM00000000, ML, BAL) to a raw `.dec` payload."""
+    with open(src_path, "rb") as fh:
+        raw = fh.read()
+    real_key = find_key(key_blob, raw)
+    if real_key is None:
+        raise ValueError("Key does not match this save file")
+    rk, fh_bytes = _headers(raw, real_key)
+    ds, ls, dsc, _ = struct.unpack_from("<4I", fh_bytes, 64)
+    data_off = HEADER + FILE_HEADER + dsc + ls
+    dec = crypt_stream(_xor_long(rk, 2), raw[data_off:data_off + ds])
+    with open(dst_path, "wb") as fh:
+        fh.write(dec)
+    return len(dec)
+
+
+def encrypt_save_file(dec_path: str, template_enc_path: str, dst_path: str, key_blob: bytes) -> int:
+    """Re-encrypt a `.dec` payload back into a valid FL 2027 / PES 2021 save file using `template_enc_path` headers."""
+    with open(template_enc_path, "rb") as fh:
+        raw = fh.read()
+    with open(dec_path, "rb") as fh:
+        dec = fh.read()
+    real_key = find_key(key_blob, raw)
+    if real_key is None:
+        raise ValueError("Key does not match template save file")
+    rk, fh_bytes = _headers(raw, real_key)
+    ds, ls, dsc, _ = struct.unpack_from("<4I", fh_bytes, 64)
+    if len(dec) != ds:
+        raise ValueError(f"Decrypted payload size ({len(dec)}) does not match template data size ({ds})")
+    data_off = HEADER + FILE_HEADER + dsc + ls
+    enc = crypt_stream(_xor_long(rk, 2), dec)
+    out = bytearray(raw)
+    out[data_off:data_off + ds] = enc
+    with open(dst_path, "wb") as fh:
+        fh.write(out)
+    return len(out)

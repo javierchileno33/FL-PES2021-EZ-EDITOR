@@ -12,7 +12,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from pes21editor.config import AppConfig
-from pes21editor.core import ftex
+from pes21editor.core import ftex, team_io
 from pes21editor.core.editfile import EditFile
 from pes21editor.core.kit_preview import render_front_back
 from pes21editor.core.pesdb import PesDatabase
@@ -92,13 +92,25 @@ def test_fl27_core_roundtrip() -> None:
         fslots[10].width = 55
         sess.update_formation(tid, 0, fslots)
 
+        # Rename competition, create new team, export/import player & team
+        db.rename_competition(9, "Premier League Test")
+        new_team = db.create_new_team(tid, "Nuevo Club 2027", "NC2", target_comp_id=9)
+        assert new_team.id in db.teams and new_team.id in db.comp_teams[9]
+
+        p_exp = os.path.join(tmp, "test.fl27player")
+        team_io.export_player(p, p_exp)
+        assert os.path.isfile(p_exp)
+        t_exp = os.path.join(tmp, "test.fl27team")
+        team_io.export_team(sess, tid, t_exp)
+        assert os.path.isfile(t_exp)
+
         out_live = os.path.join(tmp, "livecpk_out")
         written = sess.save_livecpk(out_root=out_live, register_sider=False)
-        assert len(written) == 5, written
+        assert len(written) == 7, written
 
-        # Copy non-written tables (Country, Competition, etc.) into temp pesdb and reload
+        # Copy non-written tables (Country, Competition, Stadium) into temp pesdb and reload
         out_pesdb = os.path.join(out_live, "common", "etc", "pesdb")
-        for tbl in ("Country", "Competition", "CompetitionRegulation", "Stadium", "Tactics"):
+        for tbl in ("Country", "Competition", "Stadium"):
             dst = os.path.join(out_pesdb, f"{tbl}.bin")
             if not os.path.exists(dst):
                 raw_tbl = sess.game_files.read(f"common/etc/pesdb/{tbl}.bin")
@@ -110,6 +122,8 @@ def test_fl27_core_roundtrip() -> None:
         assert db2.teams[tid].name == "Test FC 2027"
         assert db2.teams[tid].short_name == "TST"
         assert db2.teams[tid].stadium_id == 7
+        assert db2.teams[new_team.id].name == "Nuevo Club 2027"
+        assert db2.competitions[9].name_en == "Premier League Test"
         assert db2.players[pid].name == "Jugador Prueba"
         assert db2.players[pid].shirt_name == "PRUEBA"
         assert db2.players[pid].age == 24
@@ -118,7 +132,20 @@ def test_fl27_core_roundtrip() -> None:
         assert any(a.player_id == pid and a.shirt_num == 77 for a in db2.team_squads[tid])
         f2 = db2.team_formation(tid, 0)
         assert f2[10].role == 11 and f2[10].depth == 41 and f2[10].width == 55
-        print("[OK] pesdb livecpk round-trip (Team, Player, PlayerAssignment, CompetitionEntry, TacticsFormation)")
+        print("[OK] pesdb livecpk round-trip (all 7 tables including CompetitionRegulation, Tactics & NewTeam)")
+
+        # Competition logo (emblemLc) read + import/restore on temp livecpk
+        ucl_logo = sess.game_files.read_comp_logo(2)
+        assert ucl_logo and len(ucl_logo) > 100
+        tmp_png = os.path.join(tmp, "logo_src.png")
+        Image.new("RGBA", (128, 128), (20, 90, 200, 255)).save(tmp_png, "PNG")
+        w_emb = team_io.import_team_emblem(out_live, tid, tmp_png)
+        assert len(w_emb) == 3
+        w_clogo = team_io.import_comp_logo(out_live, 2, tmp_png)
+        assert len(w_clogo) == 6
+        assert len(team_io.restore_team_emblem(out_live, tid)) == 3
+        assert len(team_io.restore_comp_logo(out_live, 2)) == 6
+        print("[OK] Competition logo (emblemLc) + team emblem import/restore")
 
         # 2. EDIT00000000 round-trip on temp copy
         if sess.edit_file is not None:
@@ -165,8 +192,11 @@ def test_fl27_core_roundtrip() -> None:
 def test_gui_offscreen() -> None:
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtWidgets import QApplication
+    from pes21editor.ui.kits_dialog import GameKitsDialog
     from pes21editor.ui.main_window import MainWindow
+    from pes21editor.ui.new_team_dialog import NewTeamDialog
     from pes21editor.ui.player_dialog import PlayerDialog
+    from pes21editor.ui.selection_dialog import SelectionDialog
     from pes21editor.ui.selector import GameSelectorDialog
     from pes21editor.ui.settings_dialog import SettingsDialog
     from pes21editor.ui.squad_dialog import SquadDialog
@@ -180,20 +210,32 @@ def test_gui_offscreen() -> None:
     sel.close()
 
     win = MainWindow(cfg, sess)
+    assert win.tabs.count() == 3
     tid = 101 if 101 in sess.db.teams else next(iter(sess.db.teams))
     sq = SquadDialog(sess, tid, win)
     sq.close()
 
+    kd = GameKitsDialog(sess, tid, win)
+    kd.close()
+
     pid = sess.db.team_squads[tid][0].player_id
-    pd = PlayerDialog(sess, sess.db.players[pid], win)
+    pd = PlayerDialog(sess, pid, win)
     pd.close()
+
+    seld = SelectionDialog(sess, 9, win)
+    seld.close()
+
+    ntd = NewTeamDialog(sess, win)
+    ntd.close()
 
     sd = SettingsDialog(cfg, prof, win)
     sd.close()
 
-    win.kits_tab.select_team(tid)
+    win.teams_tab.league_panel.show_competition(9)
+    win.tabs.setCurrentWidget(win.transfers_tab)
+    win.tabs.setCurrentWidget(win.cups_tab)
     win.close()
-    print("[OK] PySide6 offscreen GUI instantiation (Selector, MainWindow, Squad, Player, Settings, Kits)")
+    print("[OK] PySide6 offscreen GUI instantiation (MainWindow 3 tabs, LeaguePanel, Transfers, Cups, Kits, Squad, Player, Selection, NewTeam, Settings)")
 
 
 if __name__ == "__main__":
@@ -202,10 +244,16 @@ if __name__ == "__main__":
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtWidgets import QApplication
         from pes21editor.ui.selector import GameSelectorDialog
+        import pes21editor.ui.cups_tab  # noqa: F401
+        import pes21editor.ui.kits_dialog  # noqa: F401
+        import pes21editor.ui.league_panel  # noqa: F401
         import pes21editor.ui.main_window  # noqa: F401
+        import pes21editor.ui.new_team_dialog  # noqa: F401
         import pes21editor.ui.player_dialog  # noqa: F401
+        import pes21editor.ui.selection_dialog  # noqa: F401
         import pes21editor.ui.settings_dialog  # noqa: F401
         import pes21editor.ui.squad_dialog  # noqa: F401
+        import pes21editor.ui.transfers_tab  # noqa: F401
 
         app = QApplication.instance() or QApplication([])
         sel = GameSelectorDialog(AppConfig.load())

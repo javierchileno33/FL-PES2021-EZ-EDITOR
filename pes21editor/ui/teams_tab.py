@@ -1,40 +1,51 @@
-"""Teams & Leagues tab — grouped by leagues & confederations with permanent real in-game crests."""
+"""Teams tab — modeled directly on PES-13-EDITOR's `TeamPanel.java`.
+
+Left: Search + flat grouped list with bold tinted league headers (#e1e6f0) and teams with live crests.
+Right: QStackedWidget switching between Team view (names, stadium, emblem, inline Squad table) and LeaguePanel.
+"""
 
 import io
 import os
 
 from PIL import Image
 from PySide6.QtCore import QSize, Qt, QThread, Signal
-from PySide6.QtGui import QAction, QIcon, QPixmap
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QFormLayout,
-    QFrame,
+    QFileDialog,
+    QGroupBox,
     QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSplitter,
-    QTreeWidget,
-    QTreeWidgetItem,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from ..config import CACHE_DIR
-from ..core import ftex
+from ..config import BACKUP_DIR, CACHE_DIR
+from ..core import ftex, team_io
 from ..core.session import EditorSession
-from ..i18n import get_language, tr
+from ..i18n import get_language
+from .league_panel import LeaguePanel, _ClubPickDialog
+from .player_dialog import PlayerDialog
 from .theme import pil_to_qpixmap
+
+ROLE_KIND = Qt.ItemDataRole.UserRole
+ROLE_ID = Qt.ItemDataRole.UserRole + 1
 
 
 class _CrestLoader(QThread):
-    """Background worker that decodes team crests from CPK/livecpk and caches 24x24 PNG thumbs."""
-
     crest_ready = Signal(int, bytes)
 
     def __init__(self, session: EditorSession, team_ids: list[int], thumb_dir: str, parent=None):
@@ -73,7 +84,7 @@ class _CrestLoader(QThread):
                 continue
             try:
                 img = ftex.load_any_image(raw)
-                img.thumbnail((24, 24), Image.Resampling.LANCZOS)
+                img.thumbnail((20, 20), Image.Resampling.LANCZOS)
                 buf = io.BytesIO()
                 img.save(buf, "PNG")
                 png_bytes = buf.getvalue()
@@ -87,219 +98,319 @@ class _CrestLoader(QThread):
                 continue
 
 
-class _PickDialog(QDialog):
-    """Generic searchable picker dialog for swapping clubs or choosing a destination league."""
-
-    def __init__(self, title: str, prompt: str, items: list[tuple[int, str]], parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setMinimumSize(420, 460)
-        self._items = items
-        self.selected_id: int | None = None
-
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(prompt))
-        self.ed_search = QLineEdit()
-        self.ed_search.setPlaceholderText(tr("search_placeholder"))
-        self.ed_search.textChanged.connect(self._filter)
-        lay.addWidget(self.ed_search)
-
-        self.lst = QListWidget()
-        self.lst.itemDoubleClicked.connect(self._accept_selected)
-        lay.addWidget(self.lst, 1)
-
-        btns = QHBoxLayout()
-        btns.addStretch()
-        b_cancel = QPushButton(tr("btn_cancel"))
-        b_cancel.clicked.connect(self.reject)
-        b_ok = QPushButton(tr("btn_apply"))
-        b_ok.setObjectName("Primary")
-        b_ok.clicked.connect(self._accept_selected)
-        btns.addWidget(b_cancel)
-        btns.addWidget(b_ok)
-        lay.addLayout(btns)
-        self._filter("")
-
-    def _filter(self, query: str) -> None:
-        q = query.strip().lower()
-        self.lst.clear()
-        for item_id, label in self._items:
-            if not q or q in label.lower() or q == str(item_id):
-                it = QListWidgetItem(label)
-                it.setData(Qt.ItemDataRole.UserRole, item_id)
-                self.lst.addItem(it)
-
-    def _accept_selected(self) -> None:
-        it = self.lst.currentItem()
-        if it is None:
-            return
-        self.selected_id = it.data(Qt.ItemDataRole.UserRole)
-        self.accept()
-
-
 class TeamsTab(QWidget):
     open_squad_requested = Signal(int)
     open_kits_requested = Signal(int)
+    open_selection_requested = Signal(int)
     data_changed = Signal()
 
     def __init__(self, session: EditorSession, parent=None):
         super().__init__(parent)
         self.session = session
         self._current_tid: int | None = None
+        self._current_cid: int | None = None
+        self._team_items: dict[int, QListWidgetItem] = {}
         self._icon_cache: dict[int, QIcon] = {}
-        self._pixmap_cache: dict[int, QPixmap] = {}
-        self._items_by_tid: dict[int, list[QTreeWidgetItem]] = {}
-        self._thumb_dir = os.path.join(CACHE_DIR, f"crests_24_{session.profile.game_id}")
         self._loader: _CrestLoader | None = None
+        self._refilling = False
 
         root = QHBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
+        root.setContentsMargins(4, 4, 4, 4)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(splitter)
 
-        # Left side: search + competition/team tree
+        # ---- Left pane: Search + flat grouped list ----
         left = QWidget()
+        left.setMinimumWidth(240)
         l_lay = QVBoxLayout(left)
-        l_lay.setContentsMargins(0, 0, 6, 0)
-        self.ed_search = QLineEdit()
-        self.ed_search.setPlaceholderText(tr("search_placeholder"))
-        self.ed_search.textChanged.connect(self._rebuild_tree)
-        l_lay.addWidget(self.ed_search)
+        l_lay.setContentsMargins(2, 2, 2, 2)
+        l_lay.setSpacing(4)
 
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels([tr("team_name"), tr("team_short"), tr("col_id"), tr("team_squad_count")])
-        self.tree.setIconSize(QSize(22, 22))
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setColumnWidth(0, 270)
-        self.tree.setColumnWidth(1, 60)
-        self.tree.setColumnWidth(2, 65)
-        self.tree.setColumnWidth(3, 60)
-        self.tree.currentItemChanged.connect(self._on_select)
-        self.tree.itemDoubleClicked.connect(self._on_double_click)
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._show_context_menu)
-        l_lay.addWidget(self.tree, 1)
+        sp = QHBoxLayout()
+        sp.addWidget(QLabel("Search"))
+        self.ed_search = QLineEdit()
+        self.ed_search.setPlaceholderText("Team, league or ID...")
+        self.ed_search.textChanged.connect(self._fill_list)
+        sp.addWidget(self.ed_search, 1)
+        l_lay.addLayout(sp)
+
+        self.lst = QListWidget()
+        self.lst.setIconSize(QSize(20, 20))
+        self.lst.currentItemChanged.connect(self._on_list_selected)
+        self.lst.itemDoubleClicked.connect(self._on_list_double_clicked)
+        self.lst.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.lst.customContextMenuRequested.connect(self._show_context_menu)
+        l_lay.addWidget(self.lst, 1)
         splitter.addWidget(left)
 
-        # Right side: Team Details card
-        right = QFrame()
-        right.setObjectName("Card")
-        r_lay = QVBoxLayout(right)
-        r_lay.setContentsMargins(18, 18, 18, 18)
-        r_lay.setSpacing(12)
+        # ---- Right pane: QStackedWidget (page 0 = Team, page 1 = LeaguePanel) ----
+        self.right_stack = QStackedWidget()
+        self.team_page = self._build_team_page()
+        self.league_panel = LeaguePanel(self.session)
+        self.league_panel.league_changed.connect(self._on_league_panel_changed)
+        self.league_panel.open_selection_requested.connect(self.open_selection_requested.emit)
+        self.right_stack.addWidget(self.team_page)
+        self.right_stack.addWidget(self.league_panel)
+        splitter.addWidget(self.right_stack)
+        splitter.setSizes([290, 1000])
 
-        top_card = QHBoxLayout()
-        self.lbl_crest = QLabel()
-        self.lbl_crest.setFixedSize(96, 96)
-        self.lbl_crest.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_crest.setStyleSheet(
-            "background-color: #0f141a; border: 1px solid #2b3441; border-radius: 10px;"
-        )
-        top_card.addWidget(self.lbl_crest)
-
-        hdr_info = QVBoxLayout()
-        self.lbl_team_title = QLabel("—")
-        self.lbl_team_title.setStyleSheet("font-size: 18px; font-weight: 700; color: #ffffff;")
-        self.lbl_team_title.setWordWrap(True)
-        self.lbl_team_sub = QLabel("")
-        self.lbl_team_sub.setStyleSheet("color: #9aa7b8;")
-        hdr_info.addWidget(self.lbl_team_title)
-        hdr_info.addWidget(self.lbl_team_sub)
-        hdr_info.addStretch()
-        top_card.addLayout(hdr_info, 1)
-        r_lay.addLayout(top_card)
-
-        form = QFormLayout()
-        form.setSpacing(8)
-        self.lbl_id_val = QLabel("—")
-        self.ed_name = QLineEdit()
-        self.ed_short = QLineEdit()
-        self.ed_short.setMaxLength(3)
-        self.lbl_league_val = QLabel("—")
-        self.cmb_stadium = QComboBox()
         self._populate_stadiums()
-        self.lbl_squad_val = QLabel("—")
-
-        form.addRow(tr("team_id"), self.lbl_id_val)
-        form.addRow(tr("team_name"), self.ed_name)
-        form.addRow(tr("team_short"), self.ed_short)
-        form.addRow(tr("team_league"), self.lbl_league_val)
-        form.addRow(tr("team_stadium"), self.cmb_stadium)
-        form.addRow(tr("team_squad_count"), self.lbl_squad_val)
-        r_lay.addLayout(form)
-
-        self.btn_apply = QPushButton(tr("btn_apply_team"))
-        self.btn_apply.setObjectName("Primary")
-        self.btn_apply.clicked.connect(self._apply_team_changes)
-        r_lay.addWidget(self.btn_apply)
-
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("color: #2b3441;")
-        r_lay.addWidget(sep)
-
-        self.btn_squad = QPushButton(tr("btn_open_squad"))
-        self.btn_squad.setObjectName("Accent")
-        self.btn_squad.clicked.connect(self._open_squad)
-        self.btn_kits = QPushButton(tr("btn_open_kits"))
-        self.btn_kits.clicked.connect(self._open_kits)
-        self.btn_swap = QPushButton(tr("btn_swap_club"))
-        self.btn_swap.clicked.connect(self._swap_club)
-        self.btn_move = QPushButton(tr("btn_move_league"))
-        self.btn_move.clicked.connect(self._move_league)
-
-        r_lay.addWidget(self.btn_squad)
-        r_lay.addWidget(self.btn_kits)
-        r_lay.addWidget(self.btn_swap)
-        r_lay.addWidget(self.btn_move)
-        r_lay.addStretch()
-
-        splitter.addWidget(right)
-        splitter.setSizes([560, 360])
-
-        self._set_details_enabled(False)
-        self._preload_disk_thumbs()
-        self._rebuild_tree()
+        self._fill_list()
         self._start_crest_loader()
 
-    def closeEvent(self, event) -> None:
-        self._stop_loader()
-        super().closeEvent(event)
+    def _build_team_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setSpacing(6)
 
-    def _stop_loader(self) -> None:
+        # Top bar: Name, Short, Apply, Squad and tactics..., Kits...
+        names_bar = QHBoxLayout()
+        names_bar.setSpacing(6)
+        names_bar.addWidget(QLabel("Name"))
+        self.ed_name = QLineEdit()
+        self.ed_name.setMinimumWidth(210)
+        names_bar.addWidget(self.ed_name, 1)
+
+        names_bar.addWidget(QLabel("Short"))
+        self.ed_short = QLineEdit()
+        self.ed_short.setMaxLength(3)
+        self.ed_short.setFixedWidth(52)
+        names_bar.addWidget(self.ed_short)
+
+        self.btn_apply = QPushButton("Apply")
+        self.btn_apply.clicked.connect(self._apply_team)
+        names_bar.addWidget(self.btn_apply)
+
+        self.btn_tactics = QPushButton("Squad and tactics...")
+        self.btn_tactics.clicked.connect(self._open_tactics)
+        names_bar.addWidget(self.btn_tactics)
+
+        self.btn_kits = QPushButton("Kits...")
+        self.btn_kits.setToolTip("Game kits (CPK / livecpk) and Sider kits (content/kits) in one window")
+        self.btn_kits.clicked.connect(self._open_kits)
+        names_bar.addWidget(self.btn_kits)
+        lay.addLayout(names_bar)
+
+        # Middle info + Emblem box
+        mid = QHBoxLayout()
+        mid.setSpacing(8)
+
+        # Left info card (Stadium, league, team I/O)
+        grp_info = QGroupBox("Team details")
+        i_lay = QVBoxLayout(grp_info)
+        i_lay.setSpacing(6)
+
+        self.lbl_info = QLabel("Select a team or click a league header to edit a league.")
+        self.lbl_info.setStyleSheet("color: #333333;")
+        i_lay.addWidget(self.lbl_info)
+
+        stad_row = QHBoxLayout()
+        stad_row.addWidget(QLabel("Stadium:"))
+        self.cmb_stadium = QComboBox()
+        self.cmb_stadium.setEditable(True)
+        self.cmb_stadium.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        stad_row.addWidget(self.cmb_stadium, 1)
+        i_lay.addLayout(stad_row)
+
+        io_row = QHBoxLayout()
+        self.btn_exp_team = QPushButton("Export team...")
+        self.btn_exp_team.clicked.connect(self._export_team)
+        self.btn_imp_team = QPushButton("Import team...")
+        self.btn_imp_team.clicked.connect(self._import_team)
+        self.btn_swap = QPushButton("Swap club...")
+        self.btn_swap.clicked.connect(self._swap_club)
+        self.btn_move = QPushButton("Move to league...")
+        self.btn_move.clicked.connect(self._move_club)
+        io_row.addWidget(self.btn_exp_team)
+        io_row.addWidget(self.btn_imp_team)
+        io_row.addWidget(self.btn_swap)
+        io_row.addWidget(self.btn_move)
+        io_row.addStretch()
+        i_lay.addLayout(io_row)
+        mid.addWidget(grp_info, 1)
+
+        # Right Emblem box (like PES-13-EDITOR emblemBox())
+        grp_emb = QGroupBox("Emblem (PNG, livecpk)")
+        e_lay = QVBoxLayout(grp_emb)
+        e_row = QHBoxLayout()
+        self.lbl_emblem = QLabel("No emblem")
+        self.lbl_emblem.setFixedSize(96, 96)
+        self.lbl_emblem.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_emblem.setStyleSheet("background-color: #ffffff; border: 1px solid #c0c0c0;")
+        e_row.addWidget(self.lbl_emblem)
+
+        e_btns = QVBoxLayout()
+        e_btns.setSpacing(3)
+        self.btn_exp_emb = QPushButton("Export PNG...")
+        self.btn_exp_emb.clicked.connect(self._export_emblem)
+        self.btn_imp_emb = QPushButton("Import PNG...")
+        self.btn_imp_emb.clicked.connect(self._import_emblem)
+        self.btn_rst_emb = QPushButton("Restore original")
+        self.btn_rst_emb.clicked.connect(self._restore_emblem)
+        e_btns.addWidget(self.btn_exp_emb)
+        e_btns.addWidget(self.btn_imp_emb)
+        e_btns.addWidget(self.btn_rst_emb)
+        e_btns.addStretch()
+        e_row.addLayout(e_btns)
+        e_lay.addLayout(e_row)
+
+        self.lbl_emblem_info = QLabel(" ")
+        self.lbl_emblem_info.setStyleSheet("color: #555555; font-size: 10px;")
+        e_lay.addWidget(self.lbl_emblem_info)
+        mid.addWidget(grp_emb)
+        lay.addLayout(mid)
+
+        # Squad GroupBox (exact PES-13-EDITOR layout!)
+        grp_sq = QGroupBox("Squad (first 11 = starters; double-click a player to edit)")
+        sq_lay = QVBoxLayout(grp_sq)
+        sq_lay.setSpacing(4)
+
+        self.tbl_squad = QTableWidget(0, 6)
+        self.tbl_squad.setHorizontalHeaderLabels(["No.", "Name", "Pos", "OVR", "Age", "Nationality"])
+        self.tbl_squad.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tbl_squad.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tbl_squad.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.tbl_squad.verticalHeader().setVisible(False)
+        self.tbl_squad.verticalHeader().setDefaultSectionSize(22)
+        self.tbl_squad.setAlternatingRowColors(True)
+        hh = self.tbl_squad.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.tbl_squad.setColumnWidth(0, 44)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tbl_squad.setColumnWidth(2, 52)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.tbl_squad.setColumnWidth(3, 48)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tbl_squad.setColumnWidth(4, 44)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        self.tbl_squad.setColumnWidth(5, 130)
+        self.tbl_squad.itemDoubleClicked.connect(self._on_squad_double_clicked)
+        sq_lay.addWidget(self.tbl_squad, 1)
+
+        sq_btns = QHBoxLayout()
+        sq_btns.setSpacing(4)
+        self.btn_edit_p = QPushButton("Edit player")
+        self.btn_edit_p.clicked.connect(self._edit_selected_player)
+        self.btn_up = QPushButton("Move up")
+        self.btn_up.clicked.connect(lambda: self._move_player(-1))
+        self.btn_down = QPushButton("Move down")
+        self.btn_down.clicked.connect(lambda: self._move_player(1))
+        self.btn_num = QPushButton("Shirt No...")
+        self.btn_num.clicked.connect(self._change_shirt_num)
+        self.btn_release = QPushButton("Release player")
+        self.btn_release.setToolTip("Removes the player from this team (he becomes a free agent if in no other team).")
+        self.btn_release.clicked.connect(self._release_selected_player)
+        self.btn_exp_p = QPushButton("Export player...")
+        self.btn_exp_p.clicked.connect(self._export_player)
+        self.btn_imp_p = QPushButton("Import player...")
+        self.btn_imp_p.clicked.connect(self._import_player)
+
+        for b in (
+            self.btn_edit_p, self.btn_up, self.btn_down, self.btn_num,
+            self.btn_release, self.btn_exp_p, self.btn_imp_p,
+        ):
+            sq_btns.addWidget(b)
+        sq_btns.addStretch()
+        sq_lay.addLayout(sq_btns)
+        lay.addWidget(grp_sq, 1)
+        return page
+
+    def _populate_stadiums(self) -> None:
+        self.cmb_stadium.clear()
+        self.cmb_stadium.addItem("-", 0)
+        for sid, name in sorted(self.session.db.stadiums.items(), key=lambda kv: kv[1].lower()):
+            self.cmb_stadium.addItem(f"{name} ({sid})", sid)
+
+    def _fill_list(self) -> None:
+        self._refilling = True
+        self.lst.clear()
+        self._team_items.clear()
+        q = self.ed_search.text().strip().lower()
+        db = self.session.db
+        lang = get_language()
+
+        header_bg = QBrush(QColor(225, 230, 240))
+        header_font = QFont()
+        header_font.setBold(True)
+
+        leagues = [
+            c for c in db.competitions.values()
+            if (c.is_league or c.is_national_group) and db.comp_teams.get(c.id)
+        ]
+        leagues.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
+
+        shown_tids: set[int] = set()
+        for comp in leagues:
+            cname = comp.display_name(lang)
+            tids = db.comp_teams.get(comp.id, [])
+            matching = []
+            for tid in tids:
+                t = db.teams.get(tid)
+                if t is None:
+                    continue
+                if not q or q in t.name.lower() or q == str(tid) or q in cname.lower():
+                    matching.append(t)
+            if not matching:
+                continue
+            hdr = QListWidgetItem(f" {cname}  ({len(tids)})")
+            hdr.setFont(header_font)
+            hdr.setBackground(header_bg)
+            hdr.setData(ROLE_KIND, "league")
+            hdr.setData(ROLE_ID, comp.id)
+            self.lst.addItem(hdr)
+
+            for t in matching:
+                shown_tids.add(t.id)
+                it = QListWidgetItem(f"    {t.name}   ({t.id})")
+                it.setData(ROLE_KIND, "team")
+                it.setData(ROLE_ID, t.id)
+                if t.id in self._icon_cache:
+                    it.setIcon(self._icon_cache[t.id])
+                self.lst.addItem(it)
+                self._team_items[t.id] = it
+
+        # Unassigned teams
+        others = [
+            t for tid, t in db.teams.items()
+            if tid not in shown_tids and (not q or q in t.name.lower() or q == str(tid))
+        ]
+        if others:
+            others.sort(key=lambda t: t.name.lower())
+            hdr = QListWidgetItem(f" Other / Unassigned  ({len(others)})")
+            hdr.setFont(header_font)
+            hdr.setBackground(header_bg)
+            hdr.setData(ROLE_KIND, "other")
+            hdr.setData(ROLE_ID, -1)
+            self.lst.addItem(hdr)
+            for t in others:
+                it = QListWidgetItem(f"    {t.name}   ({t.id})")
+                it.setData(ROLE_KIND, "team")
+                it.setData(ROLE_ID, t.id)
+                if t.id in self._icon_cache:
+                    it.setIcon(self._icon_cache[t.id])
+                self.lst.addItem(it)
+                self._team_items[t.id] = it
+
+        # Restore previous selection
+        if self._current_cid is not None:
+            for i in range(self.lst.count()):
+                it = self.lst.item(i)
+                if it.data(ROLE_KIND) == "league" and it.data(ROLE_ID) == self._current_cid:
+                    self.lst.setCurrentItem(it)
+                    break
+        elif self._current_tid is not None and self._current_tid in self._team_items:
+            self.lst.setCurrentItem(self._team_items[self._current_tid])
+        self._refilling = False
+
+    def _start_crest_loader(self) -> None:
         if self._loader is not None and self._loader.isRunning():
             self._loader.stop()
             self._loader.wait(500)
-
-    def _preload_disk_thumbs(self) -> None:
-        if not os.path.isdir(self._thumb_dir):
-            return
-        for fn in os.listdir(self._thumb_dir):
-            if not fn.endswith(".png"):
-                continue
-            stem = fn[:-4]
-            if not stem.isdigit():
-                continue
-            tid = int(stem)
-            cache_file = os.path.join(self._thumb_dir, fn)
-            # Skip stale cached thumb if Sider livecpk has a newer crest file on disk
-            live_file = self.session.game_files.crest_disk_path(tid)
-            if live_file:
-                try:
-                    if os.path.getmtime(live_file) >= os.path.getmtime(cache_file):
-                        continue
-                except OSError:
-                    continue
-            pm = QPixmap(cache_file)
-            if not pm.isNull():
-                self._icon_cache[tid] = QIcon(pm)
-
-    def _start_crest_loader(self) -> None:
-        missing = [tid for tid in self.session.db.teams if tid not in self._icon_cache]
-        if not missing:
-            return
-        self._stop_loader()
-        self._loader = _CrestLoader(self.session, missing, self._thumb_dir, self)
+        thumb_dir = os.path.join(CACHE_DIR, f"crests_{self.session.profile.game_id}")
+        tids = list(self.session.db.teams.keys())
+        self._loader = _CrestLoader(self.session, tids, thumb_dir, self)
         self._loader.crest_ready.connect(self._on_crest_ready)
         self._loader.start()
 
@@ -309,232 +420,125 @@ class TeamsTab(QWidget):
             return
         icon = QIcon(pm)
         self._icon_cache[tid] = icon
-        for item in self._items_by_tid.get(tid, ()):
-            try:
-                item.setIcon(0, icon)
-            except RuntimeError:
-                pass
+        it = self._team_items.get(tid)
+        if it is not None:
+            it.setIcon(icon)
 
-    def _populate_stadiums(self) -> None:
-        self.cmb_stadium.clear()
-        self.cmb_stadium.addItem("-", 0)
-        for sid, sname in sorted(self.session.db.stadiums.items(), key=lambda x: x[1].lower()):
-            self.cmb_stadium.addItem(f"{sname} (#{sid})", sid)
-
-    def _set_details_enabled(self, enabled: bool) -> None:
-        for w in (
-            self.ed_name,
-            self.ed_short,
-            self.cmb_stadium,
-            self.btn_apply,
-            self.btn_squad,
-            self.btn_kits,
-            self.btn_swap,
-            self.btn_move,
-        ):
-            w.setEnabled(enabled)
-
-    def _get_crest_pixmap(self, tid: int) -> QPixmap | None:
-        if tid in self._pixmap_cache:
-            return self._pixmap_cache[tid]
-        raw = self.session.game_files.read_crest(tid)
-        if not raw:
-            return None
-        try:
-            img = ftex.load_any_image(raw)
-            pm = pil_to_qpixmap(img, (88, 88))
-            self._pixmap_cache[tid] = pm
-            if tid not in self._icon_cache:
-                self._icon_cache[tid] = QIcon(
-                    pm.scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                )
-            return pm
-        except Exception:
-            return None
-
-    def _rebuild_tree(self) -> None:
-        query = self.ed_search.text().strip().lower()
-        lang = get_language()
-        db = self.session.db
-        self.tree.clear()
-        self._items_by_tid.clear()
-
-        assigned_tids = set()
-
-        # Group 1: Club domestic leagues (only real leagues, never cups!)
-        # Group 2: National teams by confederation (localized ES/EN, never Korean!)
-        league_cids = sorted(
-            cid for cid, c in db.competitions.items() if c.is_league and cid in db.comp_teams
-        )
-        nat_cids = sorted(
-            cid for cid, c in db.competitions.items() if c.is_national_group and cid in db.comp_teams
-        )
-
-        ordered_cids = league_cids + nat_cids
-        for cid in ordered_cids:
-            comp = db.competitions[cid]
-            comp_name = comp.display_name(lang)
-            tids = db.comp_teams.get(cid, [])
-            matched = []
-            for tid in tids:
-                t = db.teams.get(tid)
-                if not t or not t.name:
-                    continue
-                assigned_tids.add(tid)
-                if (
-                    not query
-                    or query in t.name.lower()
-                    or query in t.short_name.lower()
-                    or query in comp_name.lower()
-                    or query == str(tid)
-                ):
-                    matched.append(t)
-            if not matched:
-                continue
-            parent_item = QTreeWidgetItem([f"{comp_name} ({len(matched)})", "", str(cid), ""])
-            parent_item.setData(0, Qt.ItemDataRole.UserRole, None)
-            font = parent_item.font(0)
-            font.setBold(True)
-            parent_item.setFont(0, font)
-            for t in matched:
-                squad_n = len(db.team_squads.get(t.id, []))
-                child = QTreeWidgetItem([t.name, t.short_name, str(t.id), str(squad_n)])
-                child.setData(0, Qt.ItemDataRole.UserRole, t.id)
-                if t.id in self._icon_cache:
-                    child.setIcon(0, self._icon_cache[t.id])
-                self._items_by_tid.setdefault(t.id, []).append(child)
-                parent_item.addChild(child)
-            self.tree.addTopLevelItem(parent_item)
-            if query:
-                parent_item.setExpanded(True)
-
-        # Group 3: Other / Unassigned clubs (Rest of World, classics, etc.)
-        other = []
-        for tid, t in sorted(db.teams.items(), key=lambda x: x[1].name.lower()):
-            if tid in assigned_tids or not t.name:
-                continue
-            if not query or query in t.name.lower() or query in t.short_name.lower() or query == str(tid):
-                other.append(t)
-        if other:
-            parent_item = QTreeWidgetItem([f"{tr('unassigned_teams')} ({len(other)})", "", "", ""])
-            parent_item.setData(0, Qt.ItemDataRole.UserRole, None)
-            font = parent_item.font(0)
-            font.setBold(True)
-            parent_item.setFont(0, font)
-            for t in other:
-                squad_n = len(db.team_squads.get(t.id, []))
-                child = QTreeWidgetItem([t.name, t.short_name, str(t.id), str(squad_n)])
-                child.setData(0, Qt.ItemDataRole.UserRole, t.id)
-                if t.id in self._icon_cache:
-                    child.setIcon(0, self._icon_cache[t.id])
-                self._items_by_tid.setdefault(t.id, []).append(child)
-                parent_item.addChild(child)
-            self.tree.addTopLevelItem(parent_item)
-            if query:
-                parent_item.setExpanded(True)
-
-        if not query and self.tree.topLevelItemCount() > 0:
-            self.tree.topLevelItem(0).setExpanded(True)
-
-    def refresh(self) -> None:
-        self._rebuild_tree()
-        if self._current_tid is not None:
-            self._load_team_details(self._current_tid)
-
-    def _on_select(self, current: QTreeWidgetItem | None, _prev) -> None:
-        if current is None:
+    def _on_list_selected(self, item: QListWidgetItem | None, _prev=None) -> None:
+        if self._refilling or item is None:
             return
-        tid = current.data(0, Qt.ItemDataRole.UserRole)
-        if tid is None:
+        kind = item.data(ROLE_KIND)
+        obj_id = item.data(ROLE_ID)
+        if kind == "league":
+            self._current_cid = int(obj_id)
             self._current_tid = None
-            self._set_details_enabled(False)
-            return
-        self._current_tid = tid
-        self._load_team_details(tid)
-        if tid in self._icon_cache and current.icon(0).isNull():
-            current.setIcon(0, self._icon_cache[tid])
+            self.league_panel.show_competition(self._current_cid)
+            self.right_stack.setCurrentWidget(self.league_panel)
+        elif kind == "team":
+            self._current_cid = None
+            self._current_tid = int(obj_id)
+            self.right_stack.setCurrentWidget(self.team_page)
+            self._show_team(self._current_tid)
 
-    def _load_team_details(self, tid: int) -> None:
+    def _on_list_double_clicked(self, item: QListWidgetItem) -> None:
+        if item and item.data(ROLE_KIND) == "team":
+            self.open_squad_requested.emit(int(item.data(ROLE_ID)))
+
+    def _show_team(self, tid: int) -> None:
         db = self.session.db
-        t = db.teams.get(tid)
-        if not t:
+        team = db.teams.get(tid)
+        if team is None:
             return
-        self._set_details_enabled(True)
-        self.lbl_team_title.setText(t.name)
-        cid = db.team_comp.get(tid)
-        comp_name = (
-            db.competitions[cid].display_name(get_language())
-            if cid in db.competitions
-            else tr("unassigned_teams")
-        )
-        self.lbl_team_sub.setText(f"{comp_name}  •  ID {tid}")
-        self.lbl_id_val.setText(str(tid))
-        self.ed_name.setText(t.name)
-        self.ed_short.setText(t.short_name)
-        self.lbl_league_val.setText(comp_name)
-        self.lbl_squad_val.setText(str(len(db.team_squads.get(tid, []))))
+        lang = get_language()
+        self.ed_name.setText(team.name)
+        self.ed_short.setText(team.short_name)
 
-        idx = self.cmb_stadium.findData(t.stadium_id)
-        if idx >= 0:
-            self.cmb_stadium.setCurrentIndex(idx)
+        cid = db.team_comp.get(tid)
+        cname = db.competitions[cid].display_name(lang) if cid in db.competitions else "Unassigned"
+        squad = db.team_squads.get(tid, [])
+        self.lbl_info.setText(f"ID: {tid}   |   League: {cname}   |   Squad: {len(squad)} players")
+
+        sidx = self.cmb_stadium.findData(team.stadium_id)
+        if sidx >= 0:
+            self.cmb_stadium.setCurrentIndex(sidx)
         else:
             self.cmb_stadium.setCurrentIndex(0)
 
-        pm = self._get_crest_pixmap(tid)
-        if pm is not None:
-            self.lbl_crest.setPixmap(pm)
+        # Emblem preview
+        raw = self.session.game_files.read_crest(tid)
+        if raw:
+            try:
+                img = ftex.load_any_image(raw)
+                pm = pil_to_qpixmap(img).scaled(
+                    88, 88, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
+                self.lbl_emblem.setPixmap(pm)
+                self.lbl_emblem.setText("")
+            except Exception:
+                self.lbl_emblem.clear()
+                self.lbl_emblem.setText("Error")
+            self.lbl_emblem_info.setText(self.session.game_files.where_crest(tid) or "CPK")
         else:
-            self.lbl_crest.setPixmap(QPixmap())
-            self.lbl_crest.setText(t.short_name or "?")
+            self.lbl_emblem.clear()
+            self.lbl_emblem.setText("No emblem")
+            self.lbl_emblem_info.setText(f"e_{tid:06d}_r_l.png not found")
 
-    def _on_double_click(self, item: QTreeWidgetItem, _col: int) -> None:
-        tid = item.data(0, Qt.ItemDataRole.UserRole)
-        if tid is not None:
-            self.open_squad_requested.emit(tid)
+        # Populate inline Squad table
+        self._populate_squad_table(tid)
 
-    def _show_context_menu(self, pos) -> None:
-        item = self.tree.itemAt(pos)
-        if item is None:
-            return
-        tid = item.data(0, Qt.ItemDataRole.UserRole)
-        if tid is None:
-            return
-        self._current_tid = tid
-        menu = QMenu(self)
-        act_squad = QAction(tr("btn_open_squad"), self)
-        act_squad.triggered.connect(self._open_squad)
-        act_kits = QAction(tr("btn_open_kits"), self)
-        act_kits.triggered.connect(self._open_kits)
-        act_swap = QAction(tr("btn_swap_club"), self)
-        act_swap.triggered.connect(self._swap_club)
-        act_move = QAction(tr("btn_move_league"), self)
-        act_move.triggered.connect(self._move_league)
-        menu.addAction(act_squad)
-        menu.addAction(act_kits)
-        menu.addSeparator()
-        menu.addAction(act_swap)
-        menu.addAction(act_move)
-        menu.exec(self.tree.viewport().mapToGlobal(pos))
+    def _populate_squad_table(self, tid: int) -> None:
+        db = self.session.db
+        squad = db.team_squads.get(tid, [])
+        prev_row = self.tbl_squad.currentRow()
+        self.tbl_squad.setRowCount(len(squad))
+        starter_bg = QBrush(QColor(232, 245, 233))
 
-    def _apply_team_changes(self) -> None:
+        for row, a in enumerate(squad):
+            p = db.players.get(a.player_id)
+            if p is None:
+                continue
+            vals = [
+                str(a.shirt_num),
+                p.name,
+                p.pos_str,
+                str(p.overall()),
+                str(p.age),
+                db.country_name(p.nation),
+            ]
+            for col, txt in enumerate(vals):
+                it = QTableWidgetItem(txt)
+                if col in (0, 2, 3, 4):
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if col == 0:
+                    it.setData(Qt.ItemDataRole.UserRole, a.player_id)
+                if row < 11:
+                    it.setBackground(starter_bg)
+                self.tbl_squad.setItem(row, col, it)
+        if 0 <= prev_row < len(squad):
+            self.tbl_squad.selectRow(prev_row)
+
+    def _apply_team(self) -> None:
         if self._current_tid is None:
             return
-        t = self.session.db.teams.get(self._current_tid)
-        if not t:
+        team = self.session.db.teams.get(self._current_tid)
+        if team is None:
             return
-        new_name = self.ed_name.text().strip()
-        new_short = self.ed_short.text().strip().upper()[:3]
-        new_stad = self.cmb_stadium.currentData() or 0
-        if not new_name:
+        nm = self.ed_name.text().strip()
+        if not nm:
             return
-        t.name = new_name
-        t.short_name = new_short
-        t.stadium_id = int(new_stad)
-        self.session.mark_team_modified(t.id)
+        team.name = nm
+        team.short_name = self.ed_short.text().strip().upper()[:3]
+        sid = self.cmb_stadium.currentData()
+        if sid is not None:
+            team.stadium_id = int(sid)
+        self.session.mark_team_modified(self._current_tid)
+        it = self._team_items.get(self._current_tid)
+        if it is not None:
+            it.setText(f"    {team.name}   ({team.id})")
+        self._show_team(self._current_tid)
         self.data_changed.emit()
-        self.refresh()
 
-    def _open_squad(self) -> None:
+    def _open_tactics(self) -> None:
         if self._current_tid is not None:
             self.open_squad_requested.emit(self._current_tid)
 
@@ -542,35 +546,279 @@ class TeamsTab(QWidget):
         if self._current_tid is not None:
             self.open_kits_requested.emit(self._current_tid)
 
+    def _selected_squad_pid(self) -> int | None:
+        row = self.tbl_squad.currentRow()
+        if row < 0:
+            return None
+        it = self.tbl_squad.item(row, 0)
+        return int(it.data(Qt.ItemDataRole.UserRole)) if it else None
+
+    def _on_squad_double_clicked(self, item: QTableWidgetItem) -> None:
+        if item.column() == 0:
+            self._change_shirt_num()
+        else:
+            self._edit_selected_player()
+
+    def _edit_selected_player(self) -> None:
+        pid = self._selected_squad_pid()
+        if pid is None:
+            return
+        dlg = PlayerDialog(self.session, pid, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            if self._current_tid is not None:
+                self._populate_squad_table(self._current_tid)
+            self.data_changed.emit()
+
+    def _move_player(self, delta: int) -> None:
+        if self._current_tid is None:
+            return
+        row = self.tbl_squad.currentRow()
+        if row < 0:
+            return
+        target = row + delta
+        if self.session.db.reorder_squad_slot(self._current_tid, row, target):
+            self.session.mark_squad_modified(self._current_tid)
+            self._populate_squad_table(self._current_tid)
+            self.tbl_squad.selectRow(target)
+            self.data_changed.emit()
+
+    def _change_shirt_num(self) -> None:
+        if self._current_tid is None:
+            return
+        pid = self._selected_squad_pid()
+        if pid is None:
+            return
+        squad = self.session.db.team_squads.get(self._current_tid, [])
+        cur = next((a.shirt_num for a in squad if a.player_id == pid), 1)
+        val, ok = QInputDialog.getInt(self, "Shirt number", "New shirt number (1-99):", cur, 1, 99)
+        if ok and self.session.db.set_shirt_number(self._current_tid, pid, val):
+            self.session.mark_squad_modified(self._current_tid)
+            self._populate_squad_table(self._current_tid)
+            self.data_changed.emit()
+
+    def _release_selected_player(self) -> None:
+        if self._current_tid is None:
+            return
+        pid = self._selected_squad_pid()
+        if pid is None:
+            return
+        p = self.session.db.players.get(pid)
+        pname = p.name if p else str(pid)
+        if QMessageBox.question(
+            self, "Release player", f"Remove {pname} from this team?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        if self.session.db.remove_player_from_team(pid, self._current_tid):
+            self.session.mark_squad_modified(self._current_tid)
+            self._show_team(self._current_tid)
+            self.data_changed.emit()
+
+    def _export_player(self) -> None:
+        pid = self._selected_squad_pid()
+        if pid is None:
+            return
+        p = self.session.db.players.get(pid)
+        if p is None:
+            return
+        safe = "".join(c if c.isalnum() or c in " _-" else "_" for c in p.name).strip() or str(pid)
+        dst, _ = QFileDialog.getSaveFileName(
+            self, "Export player", f"{safe}.fl27player", "FL27 Player (*.fl27player)"
+        )
+        if not dst:
+            return
+        team_io.export_player(p, dst)
+        QMessageBox.information(self, "Export player", f"Exported {p.name} to:\n{dst}")
+
+    def _import_player(self) -> None:
+        pid = self._selected_squad_pid()
+        if pid is None:
+            QMessageBox.information(self, "Import player", "Select a player row to overwrite first.")
+            return
+        p = self.session.db.players.get(pid)
+        if p is None:
+            return
+        src, _ = QFileDialog.getOpenFileName(
+            self, "Import player", "", "FL27 Player (*.fl27player)"
+        )
+        if not src:
+            return
+        try:
+            team_io.import_player_into(p, src, keep_id=True)
+            self.session.mark_player_modified(pid)
+            if self._current_tid is not None:
+                self._populate_squad_table(self._current_tid)
+            self.data_changed.emit()
+        except Exception as exc:
+            QMessageBox.critical(self, "Import player", str(exc))
+
+    def _export_team(self) -> None:
+        if self._current_tid is None:
+            return
+        t = self.session.db.teams[self._current_tid]
+        safe = "".join(c if c.isalnum() or c in " _-" else "_" for c in t.name).strip() or str(t.id)
+        dst, _ = QFileDialog.getSaveFileName(
+            self, "Export team", f"{safe}.fl27team", "FL27 Team (*.fl27team)"
+        )
+        if not dst:
+            return
+        team_io.export_team(self.session, self._current_tid, dst)
+        QMessageBox.information(self, "Export team", f"Exported {t.name} to:\n{dst}")
+
+    def _import_team(self) -> None:
+        if self._current_tid is None:
+            return
+        src, _ = QFileDialog.getOpenFileName(
+            self, "Import team", "", "FL27 Team (*.fl27team)"
+        )
+        if not src:
+            return
+        try:
+            res = team_io.import_team_into(self.session, self._current_tid, src)
+            self._icon_cache.pop(self._current_tid, None)
+            self.refresh()
+            self.data_changed.emit()
+            QMessageBox.information(
+                self,
+                "Import team",
+                f"Imported team data ({res['players_updated']} players updated).",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Import team", str(exc))
+
+    def _export_emblem(self) -> None:
+        if self._current_tid is None:
+            return
+        raw = self.session.game_files.read_crest(self._current_tid)
+        if not raw:
+            QMessageBox.information(self, "Export PNG", "No emblem found for this team.")
+            return
+        dst, _ = QFileDialog.getSaveFileName(
+            self, "Export team emblem", f"e_{self._current_tid:06d}.png", "PNG Images (*.png)"
+        )
+        if not dst:
+            return
+        ftex.load_any_image(raw).save(dst, "PNG")
+        QMessageBox.information(self, "Export PNG", f"Saved to:\n{dst}")
+
+    def _import_emblem(self) -> None:
+        if self._current_tid is None:
+            return
+        out_root = self.session.profile.output_livecpk_dir()
+        if not out_root:
+            QMessageBox.warning(self, "Import PNG", "Configure Sider folder first in Tools > Settings.")
+            return
+        src, _ = QFileDialog.getOpenFileName(
+            self, "Import team emblem PNG", "", "Images (*.png *.webp *.jpg *.bmp)"
+        )
+        if not src:
+            return
+        bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
+        written = team_io.import_team_emblem(out_root, self._current_tid, src, backup_root=bdir)
+        self.session.game_files.invalidate_crest(self._current_tid)
+        if out_root not in self.session.game_files.roots:
+            self.session.game_files.roots.insert(0, out_root)
+        self._icon_cache.pop(self._current_tid, None)
+        self._show_team(self._current_tid)
+        self._start_crest_loader()
+        QMessageBox.information(
+            self, "Import PNG", f"Emblem imported ({len(written)} sizes written to livecpk)."
+        )
+
+    def _restore_emblem(self) -> None:
+        if self._current_tid is None:
+            return
+        out_root = self.session.profile.output_livecpk_dir()
+        if not out_root:
+            return
+        bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
+        removed = team_io.restore_team_emblem(out_root, self._current_tid, backup_root=bdir)
+        self.session.game_files.invalidate_crest(self._current_tid)
+        self._icon_cache.pop(self._current_tid, None)
+        self._show_team(self._current_tid)
+        self._start_crest_loader()
+        if removed:
+            QMessageBox.information(self, "Restore original", f"Removed {len(removed)} override file(s).")
+        else:
+            QMessageBox.information(self, "Restore original", "Already using original game emblem.")
+
     def _swap_club(self) -> None:
         if self._current_tid is None:
             return
-        db = self.session.db
-        t = db.teams[self._current_tid]
-        items = [
-            (tid, f"{tm.name} ({tm.short_name}) [ID {tid}]")
-            for tid, tm in sorted(db.teams.items(), key=lambda x: x[1].name.lower())
-            if tid != self._current_tid and tm.name
-        ]
-        dlg = _PickDialog(tr("swap_dialog_title"), tr("swap_dialog_prompt", team=t.name), items, self)
+        tid_a = self._current_tid
+        team_a = self.session.db.teams[tid_a]
+        lang = get_language()
+        items = []
+        for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+            if tid == tid_a:
+                continue
+            cid = self.session.db.team_comp.get(tid)
+            cname = self.session.db.competitions[cid].display_name(lang) if cid in self.session.db.competitions else "Other"
+            items.append((tid, f"{t.name}  [{cname}]  (ID {tid})"))
+        dlg = _ClubPickDialog("Swap club", f"Swap '{team_a.name}' with:", items, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
-            if db.swap_clubs(self._current_tid, dlg.selected_id):
+            if self.session.db.swap_clubs(tid_a, dlg.selected_id):
+                self._fill_list()
+                self._show_team(tid_a)
                 self.data_changed.emit()
-                self.refresh()
 
-    def _move_league(self) -> None:
+    def _move_club(self) -> None:
         if self._current_tid is None:
             return
-        db = self.session.db
+        tid = self._current_tid
+        team = self.session.db.teams[tid]
         lang = get_language()
-        t = db.teams[self._current_tid]
-        items = [
-            (cid, f"{comp.display_name(lang)} ({len(db.comp_teams.get(cid, []))} clubes) [ID {cid}]")
-            for cid, comp in sorted(db.competitions.items(), key=lambda x: x[1].display_name(lang).lower())
-            if comp.is_league and cid in db.comp_teams
+        leagues = [
+            (c.id, f"{c.display_name(lang)}  (ID {c.id}, {len(self.session.db.comp_teams.get(c.id, []))} teams)")
+            for c in sorted(self.session.db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            if c.is_league or c.is_national_group
         ]
-        dlg = _PickDialog(tr("move_dialog_title"), tr("move_dialog_prompt", team=t.name), items, self)
+        dlg = _ClubPickDialog("Move to league", f"Move '{team.name}' to:", leagues, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
-            if db.move_club_to_league(self._current_tid, dlg.selected_id):
+            if self.session.db.move_club_to_league(tid, dlg.selected_id):
+                self._fill_list()
+                self._show_team(tid)
                 self.data_changed.emit()
-                self.refresh()
+
+    def _show_context_menu(self, pos) -> None:
+        it = self.lst.itemAt(pos)
+        if it is None or it.data(ROLE_KIND) != "team":
+            return
+        self.lst.setCurrentItem(it)
+        menu = QMenu(self)
+        a_tac = QAction("Squad and tactics...", self)
+        a_tac.triggered.connect(self._open_tactics)
+        a_kits = QAction("Kits...", self)
+        a_kits.triggered.connect(self._open_kits)
+        a_exp = QAction("Export team...", self)
+        a_exp.triggered.connect(self._export_team)
+        a_imp = QAction("Import team...", self)
+        a_imp.triggered.connect(self._import_team)
+        a_swap = QAction("Swap with another club...", self)
+        a_swap.triggered.connect(self._swap_club)
+        a_move = QAction("Move to another league...", self)
+        a_move.triggered.connect(self._move_club)
+        menu.addAction(a_tac)
+        menu.addAction(a_kits)
+        menu.addSeparator()
+        menu.addAction(a_exp)
+        menu.addAction(a_imp)
+        menu.addSeparator()
+        menu.addAction(a_swap)
+        menu.addAction(a_move)
+        menu.exec(self.lst.viewport().mapToGlobal(pos))
+
+    def _on_league_panel_changed(self) -> None:
+        self._fill_list()
+        self.data_changed.emit()
+
+    def refresh(self) -> None:
+        self._fill_list()
+        if self._current_cid is not None:
+            self.league_panel.refresh()
+        elif self._current_tid is not None:
+            self._show_team(self._current_tid)
+
+    def stop_background(self) -> None:
+        if self._loader is not None and self._loader.isRunning():
+            self._loader.stop()
+            self._loader.wait(500)

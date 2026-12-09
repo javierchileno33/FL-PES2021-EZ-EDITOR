@@ -390,6 +390,8 @@ class PesDatabase:
         self.countries: dict[int, list[str]] = {}
         self.stadiums: dict[int, str] = {}
         self.competitions: dict[int, CompetitionRecord] = {}
+        self._reg_records: list[bytearray] = []
+        self._orig_comp_names: dict[int, tuple[str, str]] = {}
         self.comp_entries: list[CompetitionEntryRecord] = []
         self.tactics_rows: list[tuple[int, int, bytes]] = []
         self.formations: dict[int, list[list[FormationSlot]]] = {}
@@ -467,7 +469,8 @@ class PesDatabase:
         reg_raw = self._read_table("CompetitionRegulation")
         if reg_raw:
             for off in range(0, len(reg_raw) - REG_REC + 1, REG_REC):
-                r = reg_raw[off:off + REG_REC]
+                r = bytearray(reg_raw[off:off + REG_REC])
+                self._reg_records.append(r)
                 cid = r[8] | (r[0x910] << 8)
                 rtype = r[9]
                 if not cid:
@@ -509,6 +512,7 @@ class PesDatabase:
                     reg_types=reg_types.get(cid, set()),
                     raw=r,
                 )
+                self._orig_comp_names[cid] = (nm_en, nm_es)
 
         ent_raw = self._read_table("CompetitionEntry")
         if ent_raw:
@@ -742,6 +746,187 @@ class PesDatabase:
                 return True
         return False
 
+    def free_agents(self) -> list[PlayerRecord]:
+        """Return players not currently assigned to any team."""
+        return [
+            self.players[pid]
+            for pid in self._player_order
+            if pid in self.players and not self.player_teams.get(pid)
+        ]
+
+    def release_player(self, player_id: int, team_id: int | None = None) -> list[int]:
+        """Remove player from `team_id` (or all teams if None). Returns affected team IDs."""
+        if team_id is not None:
+            return [team_id] if self.remove_player_from_team(player_id, team_id) else []
+        affected = list(self.player_teams.get(player_id, []))
+        for tid in affected:
+            self.remove_player_from_team(player_id, tid)
+        return affected
+
+    def cups_list(self) -> list[CompetitionRecord]:
+        """Return domestic, continental, and international cups (non-league competitions)."""
+        out = []
+        for comp in self.competitions.values():
+            if comp.is_league or comp.is_national_group:
+                continue
+            if comp.code.startswith("CHAMPIONS_CUP_"):
+                continue
+            if comp.id in self.comp_teams or 3 in comp.reg_types or 2 in comp.reg_types or "CUP" in comp.code.upper():
+                out.append(comp)
+        out.sort(key=lambda c: c.id)
+        return out
+
+    def rename_competition(self, comp_id: int, new_name: str) -> bool:
+        """Update competition name in CompetitionRegulation.bin across all main language slots."""
+        comp = self.competitions.get(comp_id)
+        if comp is None:
+            return False
+        nm = new_name.strip()
+        if not nm:
+            return False
+        comp.name = nm
+        comp.name_en = nm
+        comp.name_es = nm
+        updated = False
+        for r in self._reg_records:
+            cid = r[8] | (r[0x910] << 8)
+            if cid == comp_id:
+                # Write to EN (4), ES (2), ES-LATAM (7), FR (6), PT (8), TR (5)
+                for slot in (2, 4, 5, 6, 7, 8):
+                    _write_cstr(r, 0x14 + slot * 115, 115, nm)
+                updated = True
+        if updated:
+            self.dirty_tables.add("CompetitionRegulation")
+        return True
+
+    def reset_competition_name(self, comp_id: int) -> bool:
+        orig = self._orig_comp_names.get(comp_id)
+        comp = self.competitions.get(comp_id)
+        if orig is None or comp is None:
+            return False
+        nm_en, nm_es = orig
+        comp.name = nm_es
+        comp.name_en = nm_en
+        comp.name_es = nm_es
+        for r in self._reg_records:
+            cid = r[8] | (r[0x910] << 8)
+            if cid == comp_id:
+                _write_cstr(r, 0x14 + 4 * 115, 115, nm_en)
+                _write_cstr(r, 0x14 + 2 * 115, 115, nm_es)
+                _write_cstr(r, 0x14 + 7 * 115, 115, nm_es)
+        self.dirty_tables.add("CompetitionRegulation")
+        return True
+
+    def reorder_league_team(self, comp_id: int, idx_a: int, idx_b: int) -> bool:
+        """Move team at `idx_a` to `idx_b` inside competition `comp_id`."""
+        entries = sorted(
+            (e for e in self.comp_entries if e.comp_id == comp_id and e.team_id in self.teams),
+            key=lambda x: x.slot,
+        )
+        if not (0 <= idx_a < len(entries) and 0 <= idx_b < len(entries)) or idx_a == idx_b:
+            return False
+        item = entries.pop(idx_a)
+        entries.insert(idx_b, item)
+        for idx, e in enumerate(entries):
+            e.slot = idx
+        self.dirty_tables.add("CompetitionEntry")
+        self.rebuild_indexes()
+        return True
+
+    def sort_league_teams(self, comp_id: int) -> bool:
+        entries = [e for e in self.comp_entries if e.comp_id == comp_id and e.team_id in self.teams]
+        if len(entries) < 2:
+            return False
+        entries.sort(key=lambda e: self.teams[e.team_id].name.lower())
+        for idx, e in enumerate(entries):
+            e.slot = idx
+        self.dirty_tables.add("CompetitionEntry")
+        self.rebuild_indexes()
+        return True
+
+    def sort_all_leagues(self) -> int:
+        count = 0
+        for cid, comp in self.competitions.items():
+            if comp.is_league and cid in self.comp_teams:
+                if self.sort_league_teams(cid):
+                    count += 1
+        return count
+
+    def add_team_to_comp(self, team_id: int, comp_id: int, remove_from_other_league: bool = True) -> bool:
+        if team_id not in self.teams or comp_id not in self.competitions:
+            return False
+        if any(e.team_id == team_id and e.comp_id == comp_id for e in self.comp_entries):
+            return False
+        if remove_from_other_league:
+            old_comp = self.team_comp.get(team_id)
+            if old_comp is not None and old_comp != comp_id:
+                self.remove_team_from_comp(team_id, old_comp)
+        target_list = [e for e in self.comp_entries if e.comp_id == comp_id]
+        next_slot = max((e.slot for e in target_list), default=-1) + 1
+        next_row = max((e.row_id for e in self.comp_entries), default=0) + 1
+        self.comp_entries.append(CompetitionEntryRecord(team_id, next_row, comp_id, next_slot))
+        self.dirty_tables.add("CompetitionEntry")
+        self.rebuild_indexes()
+        return True
+
+    def remove_team_from_comp(self, team_id: int, comp_id: int) -> bool:
+        before = len(self.comp_entries)
+        self.comp_entries = [
+            e for e in self.comp_entries if not (e.team_id == team_id and e.comp_id == comp_id)
+        ]
+        if len(self.comp_entries) == before:
+            return False
+        rem = sorted((e for e in self.comp_entries if e.comp_id == comp_id), key=lambda x: x.slot)
+        for idx, e in enumerate(rem):
+            e.slot = idx
+        self.dirty_tables.add("CompetitionEntry")
+        self.rebuild_indexes()
+        return True
+
+    def create_new_team(self, source_tid: int, name: str, short_name: str, target_comp_id: int | None = None) -> TeamRecord:
+        """Clone `source_tid` (Team, squad assignments, Tactics, TacticsFormation) into a brand-new Team ID."""
+        src = self.teams.get(source_tid)
+        if src is None:
+            raise ValueError(f"Source team {source_tid} not found")
+        new_tid = max(self.teams.keys(), default=100000) + 1
+        raw_copy = bytearray(src.to_bytes())
+        new_team = TeamRecord.from_bytes(raw_copy)
+        new_team.id = new_tid
+        new_team.name = name.strip()
+        new_team.short_name = short_name.strip().upper()[:3]
+        new_team.dirty = True
+        self.teams[new_tid] = new_team
+        self._team_order.append(new_tid)
+        self.dirty_tables.add("Team")
+
+        # Clone squad assignments (shares players with source team, just like PES-13-EDITOR)
+        next_row = max((a.row_id for a in self.assignments), default=0) + 1
+        for idx, a in enumerate(self.team_squads.get(source_tid, [])):
+            self.assignments.append(AssignmentRecord(next_row, a.player_id, new_tid, a.pack))
+            next_row += 1
+        self.dirty_tables.add("PlayerAssignment")
+
+        # Clone Tactics + TacticsFormation
+        src_tac = next(((k, strat) for k, club, strat in self.tactics_rows if club == source_tid), None)
+        if src_tac is not None:
+            src_key, src_strat = src_tac
+            new_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
+            self.tactics_rows.append((new_key, new_tid, src_strat))
+            self._formation_raw_order.append(new_key)
+            src_variants = self.formations.get(src_key, [[], [], []])
+            self.formations[new_key] = [
+                [FormationSlot(s.place, s.role, s.depth, s.width) for s in var]
+                for var in src_variants
+            ]
+            self.dirty_tables.add("Tactics")
+            self.dirty_tables.add("TacticsFormation")
+
+        if target_comp_id is not None and target_comp_id in self.competitions:
+            self.add_team_to_comp(new_tid, target_comp_id, remove_from_other_league=False)
+        else:
+            self.rebuild_indexes()
+        return new_team
+
     # --- Serialization ---
 
     def serialize_table(self, name: str) -> bytes:
@@ -754,6 +939,13 @@ class PesDatabase:
             raw = b"".join(a.to_bytes() for a in self.assignments)
         elif name == "CompetitionEntry":
             raw = b"".join(e.to_bytes() for e in self.comp_entries)
+        elif name == "CompetitionRegulation":
+            raw = b"".join(bytes(r) for r in self._reg_records)
+        elif name == "Tactics":
+            raw = b"".join(
+                struct.pack("<II", k, club) + (strat[:4].ljust(4, b"\0"))
+                for k, club, strat in self.tactics_rows
+            )
         elif name == "TacticsFormation":
             chunks = []
             for k in self._formation_raw_order:
@@ -786,7 +978,15 @@ class PesDatabase:
         os.makedirs(pesdb_out, exist_ok=True)
         written = []
         for name in sorted(to_write):
-            if name not in ("Team", "Player", "PlayerAssignment", "CompetitionEntry", "TacticsFormation"):
+            if name not in (
+                "Team",
+                "Player",
+                "PlayerAssignment",
+                "CompetitionEntry",
+                "CompetitionRegulation",
+                "Tactics",
+                "TacticsFormation",
+            ):
                 continue
             dst = os.path.join(pesdb_out, f"{name}.bin")
             blob = self.serialize_table(name)

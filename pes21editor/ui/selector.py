@@ -48,9 +48,9 @@ class GameSelectorDialog(QDialog):
         top = QHBoxLayout()
         title_box = QVBoxLayout()
         lbl_title = QLabel(f"{tr('app_title')}  v{__version__}")
-        lbl_title.setStyleSheet("font-size: 20px; font-weight: 700; color: #ffffff;")
+        lbl_title.setStyleSheet("font-size: 18px; font-weight: 700; color: #111111;")
         lbl_sub = QLabel(tr("selector_subtitle"))
-        lbl_sub.setStyleSheet("color: #9aa7b8;")
+        lbl_sub.setStyleSheet("color: #444444;")
         lbl_sub.setWordWrap(True)
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_sub)
@@ -88,45 +88,46 @@ class GameSelectorDialog(QDialog):
         prof = self.config.get_profile(gid)
         card = QFrame()
         card.setObjectName("Card")
+        card.setStyleSheet("QFrame#Card { background-color: #ffffff; border: 1px solid #c0c0c0; border-radius: 4px; }")
         row = QHBoxLayout(card)
-        row.setContentsMargins(16, 14, 16, 14)
+        row.setContentsMargins(14, 12, 14, 12)
         row.setSpacing(12)
 
         info = QVBoxLayout()
         info.setSpacing(4)
         hdr = QHBoxLayout()
         lbl_t = QLabel(title)
-        lbl_t.setStyleSheet("font-size: 15px; font-weight: 700; color: #ffffff;")
+        lbl_t.setStyleSheet("font-size: 14px; font-weight: 700; color: #111111; background: transparent;")
         hdr.addWidget(lbl_t)
 
         badge = QLabel()
         if not enabled:
             badge.setText(tr("status_coming_soon"))
             badge.setStyleSheet(
-                "background-color: #2b3441; color: #d29922; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;"
+                "background-color: #fff3cd; color: #856404; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 600;"
             )
         elif prof.is_configured():
             badge.setText(tr("status_detected"))
             badge.setStyleSheet(
-                "background-color: #163b23; color: #3fb950; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;"
+                "background-color: #d4edda; color: #155724; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 600;"
             )
         else:
             badge.setText(tr("status_not_found"))
             badge.setStyleSheet(
-                "background-color: #3a2328; color: #f85149; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;"
+                "background-color: #f8d7da; color: #721c24; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 600;"
             )
         hdr.addWidget(badge)
         hdr.addStretch()
         info.addLayout(hdr)
 
         lbl_d = QLabel(desc)
-        lbl_d.setStyleSheet("color: #9aa7b8; font-size: 12px;")
+        lbl_d.setStyleSheet("color: #444444; font-size: 12px; background: transparent;")
         lbl_d.setWordWrap(True)
         info.addWidget(lbl_d)
 
         if prof.game_dir:
             lbl_p = QLabel(prof.game_dir)
-            lbl_p.setStyleSheet("color: #6ea8fe; font-size: 11px;")
+            lbl_p.setStyleSheet("color: #005a9e; font-size: 11px; background: transparent;")
             info.addWidget(lbl_p)
         row.addLayout(info, 1)
 

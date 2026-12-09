@@ -5,17 +5,14 @@ All-in-One editor for **SP Football Life 2027**, **SP Football Life 2026**, and 
 ## Download
 Download the ready-to-run Windows executable (`PES2021.Editor.AIo.<ver>.exe`) from **[Releases](https://github.com/javierchileno33/FL-2027-PES-2021--MEGA-EDITOR/releases/latest)** (portable, no installation required).
 
-## Features (v0.1.6 — SP Football Life 2027 & PES 2021)
-- **Game selector on launch**: choose between **SP Football Life 2027**, **SP Football Life 2026**, or **eFootball PES 2021**, each with independent paths, cache, and backups.
-- **Live Sider & FL Mod Studio integration**: reads live data following `sider.ini` priority (`livecpk` -> `download/*.cpk` -> `Data/*.cpk`), detecting custom leagues, updated club crests, and kits mapped in `content/kits/map.txt`. Press **`F5`** for instant reload.
-- **Teams & Leagues**: tree grouped by real leagues and national teams by confederation (EN/ES), background loading of real club emblems with automatic cache invalidation on `livecpk` changes, team name/abbreviation/stadium editing, slot swapping, and moving clubs between leagues.
-- **Squad, Tactics & Player Editor**:
-  - Real Starting XI loaded from `EDIT00000000` Game Plan (highlighted in green), with automatic role-based fallback when `EDIT00000000` is absent.
-  - Interactive 2D tactical pitch: drag-and-drop players, switch formations (`4-3-3`, `4-2-3-1`, `4-4-2`, `3-5-2`, `3-4-3`, `5-3-2`, `4-1-4-1`, `4-1-2-1-2`, `4-2-2-2`), and edit each starter's role.
-  - Full player editor with explanatory tooltips (EN/ES) for all **25 abilities**, **13 positions (`A/B/C`)**, and **48 player skills**.
-- **Kits**: browse Sider (`content/kits`, `content/kit-server`) and CPK/`livecpk` kits, **2D front & back preview** + full UV view, PNG export, and safe `.ftex` replacement with automatic backup.
-- **Safe hybrid saving**: writes to `SiderAddons\livecpk\PES21EditorAIo` and/or re-encrypts `EDIT00000000`, always creating dated backups before overwriting.
-- **Bilingual UI (English / Spanish)**: defaults to English, with instant switching to Spanish from the menu or game selector.
+## Features (v0.2.0 — PES-13-EDITOR Port for SP Football Life 2027 & PES 2021)
+- **Identical workflow & classic light UI to [PES-GANG/PES-13-EDITOR](https://github.com/PES-GANG/PES-13-EDITOR)**: 3 tabs (**Teams**, **Transfers**, **Cups**), `File / Tools / Help` menus, and `1320×760` layout.
+- **Teams tab + Inline League Editor**: flat grouped list with bold tinted league headers and real club crests; inline Squad table (Starting XI highlighted, reorder, shirt numbers, release, `.fl27player` & `.fl27team` export/import), Emblem PNG export/import/restore (`livecpk`), and clicking any league header opens the inline **LeaguePanel** (rename competition in `CompetitionRegulation.bin`, `emblemLc` logo PNG export/import/restore, reorder clubs, Sort A-Z, swap clubs).
+- **Transfers tab**: two side-by-side panels (`<Free agents>`, `<All players>`, or any team) with `>>`, `<<`, `<->`, and `Release` buttons.
+- **Cups tab**: edit domestic, continental, and international cups, their `emblemLc` PNG logos, and participant teams (`CompetitionEntry.bin`).
+- **Dedicated Kits window (`Kits...`) & Squad/Tactics dialog**: per-team Kits window with **Game kits (CPK/livecpk)** and **Sider kits (`content/kits`)** tabs + 2D front/back & UV preview + PNG/FTEX import; interactive 2D drag-and-drop tactical pitch.
+- **Tools**: **Team selection: add / remove teams...**, **Create new team...**, and **Decrypt / Encrypt a save file...** (`EDIT00000000` / `SYSTEM00000000`).
+- **Safe hybrid saving**: never modifies original `.cpk` files; writes to `SiderAddons\livecpk\PES21EditorAIo` and/or re-encrypts `EDIT00000000`, always creating dated backups before overwriting.
 
 ## Run from Source
 Requires Python 3.11+ with `PySide6`, `Pillow`, and `numpy`:

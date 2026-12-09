@@ -363,7 +363,7 @@ class SquadDialog(QDialog):
 
         role_row = QHBoxLayout()
         self.lbl_slot_player = QLabel(tr("player_role_slot") + ": —")
-        self.lbl_slot_player.setStyleSheet("font-weight: 600; color: #9ec5fe;")
+        self.lbl_slot_player.setStyleSheet("font-weight: 600; color: #005a9e;")
         self.cmb_role = QComboBox()
         for r_idx, r_name in enumerate(POSITIONS):
             self.cmb_role.addItem(r_name, r_idx)
@@ -374,7 +374,7 @@ class SquadDialog(QDialog):
         l_lay.addLayout(role_row)
 
         lbl_hint = QLabel(tr("pitch_hint"))
-        lbl_hint.setStyleSheet("color: #8b949e; font-size: 11px;")
+        lbl_hint.setStyleSheet("color: #555555; font-size: 11px;")
         lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         l_lay.addWidget(lbl_hint)
 

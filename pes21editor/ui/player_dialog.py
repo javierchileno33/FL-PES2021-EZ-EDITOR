@@ -36,18 +36,20 @@ from .player_tooltips import (
 
 def _stat_color(val: int) -> str:
     if val >= 90:
-        return "#ff5c5c"
+        return "#c62828"
     if val >= 80:
-        return "#f0b429"
+        return "#b26a00"
     if val >= 70:
-        return "#3fb950"
-    return "#d0d9e4"
+        return "#1b5e20"
+    return "#222222"
 
 
 class PlayerDialog(QDialog):
-    def __init__(self, session: EditorSession, player: PlayerRecord, parent=None):
+    def __init__(self, session: EditorSession, player: PlayerRecord | int, parent=None):
         super().__init__(parent)
         self.session = session
+        if isinstance(player, int):
+            player = session.db.players[player]
         self.player = player
         self.setWindowTitle(tr("player_window_title", name=player.name, pid=player.id))
         self.setMinimumSize(760, 620)
@@ -57,7 +59,7 @@ class PlayerDialog(QDialog):
         # Header summary with live OVR
         hdr = QHBoxLayout()
         self.lbl_name_hdr = QLabel(f"{player.name}  ({player.pos_str})")
-        self.lbl_name_hdr.setStyleSheet("font-size: 18px; font-weight: 700; color: #ffffff;")
+        self.lbl_name_hdr.setStyleSheet("font-size: 16px; font-weight: 700; color: #111111;")
         self.lbl_ovr_badge = QLabel(f"{tr('lbl_overall')}: {player.overall()}")
         self.lbl_ovr_badge.setStyleSheet(
             "background-color: #1f4e8c; color: #ffffff; padding: 6px 14px; border-radius: 8px; font-size: 14px; font-weight: 700;"

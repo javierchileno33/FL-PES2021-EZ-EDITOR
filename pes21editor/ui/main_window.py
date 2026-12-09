@@ -1,9 +1,18 @@
-"""Main editor window with Teams/Leagues, Players, and Kits tabs + safe hybrid saving."""
+"""Main editor window — modeled directly on PES-13-EDITOR's `Editor.java`.
+
+Exact 3-tab structure:
+  - Teams (flat grouped list + Team view with inline Squad + inline LeaguePanel)
+  - Transfers (two side-by-side lists with >>, <<, <->, Release)
+  - Cups (domestic, continental, and international cups with logo & teams)
+"""
+
+import os
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QDialog,
+    QFileDialog,
     QMainWindow,
     QMessageBox,
     QStatusBar,
@@ -12,13 +21,17 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..config import AppConfig
+from ..core.editfile import decrypt_save_file, encrypt_save_file
 from ..core.session import EditorSession
 from ..i18n import set_language, tr
-from .kits_tab import KitsTab
-from .players_tab import PlayersTab
+from .cups_tab import CupsTab
+from .kits_dialog import GameKitsDialog
+from .new_team_dialog import NewTeamDialog
+from .selection_dialog import SelectionDialog
 from .settings_dialog import SettingsDialog
 from .squad_dialog import SquadDialog
 from .teams_tab import TeamsTab
+from .transfers_tab import TransfersTab
 
 
 class MainWindow(QMainWindow):
@@ -28,7 +41,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.config = config
         self.session = session
-        self.resize(1160, 720)
+        self.resize(1320, 760)
         self._build_menus()
         self._build_central()
         self._update_title_and_status()
@@ -45,99 +58,138 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         mb.clear()
 
-        # File
-        m_file = mb.addMenu(tr("menu_file"))
-        act_switch = QAction(tr("menu_switch_game"), self)
-        act_switch.triggered.connect(self._request_switch_game)
-        m_file.addAction(act_switch)
-        m_file.addSeparator()
+        # File menu (matching PES-13-EDITOR)
+        m_file = mb.addMenu("File")
+        act_open = QAction("Open / Switch game...", self)
+        act_open.setShortcut("Ctrl+O")
+        act_open.triggered.connect(self._request_switch_game)
+        m_file.addAction(act_open)
 
-        act_save_live = QAction(tr("menu_save_livecpk"), self)
+        m_file.addSeparator()
+        act_save = QAction("Save", self)
+        act_save.setShortcut("Ctrl+S")
+        act_save.triggered.connect(self._save_both)
+        m_file.addAction(act_save)
+
+        act_save_live = QAction("Save to livecpk only (Sider)", self)
         act_save_live.triggered.connect(self._save_livecpk)
         m_file.addAction(act_save_live)
 
-        act_save_edit = QAction(tr("menu_save_edit"), self)
+        act_save_edit = QAction("Save to EDIT00000000 only", self)
         act_save_edit.setEnabled(self.session.edit_file is not None)
         act_save_edit.triggered.connect(self._save_edit)
         m_file.addAction(act_save_edit)
 
-        act_save_both = QAction(tr("menu_save_both"), self)
-        act_save_both.setShortcut("Ctrl+S")
-        act_save_both.triggered.connect(self._save_both)
-        m_file.addAction(act_save_both)
+        act_save_as = QAction("Save EDIT00000000 as...", self)
+        act_save_as.setEnabled(self.session.edit_file is not None)
+        act_save_as.triggered.connect(self._save_edit_as)
+        m_file.addAction(act_save_as)
 
         m_file.addSeparator()
-        act_reload = QAction(tr("menu_reload"), self)
+        act_reload = QAction("Reload from disk (F5)", self)
         act_reload.setShortcut("F5")
         act_reload.triggered.connect(self._reload_session)
         m_file.addAction(act_reload)
 
         m_file.addSeparator()
-        act_exit = QAction(tr("menu_exit"), self)
+        act_exit = QAction("Exit", self)
         act_exit.triggered.connect(self.close)
         m_file.addAction(act_exit)
 
-        # Tools
-        m_tools = mb.addMenu(tr("menu_tools"))
-        act_settings = QAction(tr("menu_settings"), self)
+        # Tools menu (matching PES-13-EDITOR)
+        m_tools = mb.addMenu("Tools")
+        act_sel = QAction("Team selection: add / remove teams...", self)
+        act_sel.triggered.connect(lambda: self._open_selection(None))
+        m_tools.addAction(act_sel)
+
+        act_new_team = QAction("Create new team...", self)
+        act_new_team.triggered.connect(self._open_new_team)
+        m_tools.addAction(act_new_team)
+
+        m_tools.addSeparator()
+        act_settings = QAction("Game & Sider folders (Settings)...", self)
         act_settings.triggered.connect(self._open_settings)
         m_tools.addAction(act_settings)
 
-        m_lang = m_tools.addMenu(tr("menu_language"))
-        act_es = QAction("Español", self)
-        act_es.triggered.connect(lambda: self._change_lang("es"))
+        m_tools.addSeparator()
+        act_dec = QAction("Decrypt a save file...", self)
+        act_dec.triggered.connect(self._decrypt_save)
+        m_tools.addAction(act_dec)
+
+        act_enc = QAction("Encrypt a save file...", self)
+        act_enc.triggered.connect(self._encrypt_save)
+        m_tools.addAction(act_enc)
+
+        m_tools.addSeparator()
+        m_lang = m_tools.addMenu("Language")
         act_en = QAction("English", self)
         act_en.triggered.connect(lambda: self._change_lang("en"))
-        m_lang.addAction(act_es)
+        act_es = QAction("Español", self)
+        act_es.triggered.connect(lambda: self._change_lang("es"))
         m_lang.addAction(act_en)
+        m_lang.addAction(act_es)
 
-        # Help
-        m_help = mb.addMenu(tr("menu_help"))
-        act_about = QAction(tr("menu_about"), self)
+        # Help menu
+        m_help = mb.addMenu("Help")
+        act_about = QAction("About...", self)
         act_about.triggered.connect(self._show_about)
         m_help.addAction(act_about)
 
     def _build_central(self) -> None:
         self.tabs = QTabWidget()
         self.teams_tab = TeamsTab(self.session)
-        self.players_tab = PlayersTab(self.session)
-        self.kits_tab = KitsTab(self.session)
+        self.transfers_tab = TransfersTab(self.session)
+        self.cups_tab = CupsTab(self.session)
 
         self.teams_tab.open_squad_requested.connect(self._open_squad)
         self.teams_tab.open_kits_requested.connect(self._open_kits)
+        self.teams_tab.open_selection_requested.connect(self._open_selection)
         self.teams_tab.data_changed.connect(self._on_data_changed)
-        self.players_tab.data_changed.connect(self._on_data_changed)
+        self.transfers_tab.data_changed.connect(self._on_transfers_changed)
+        self.cups_tab.data_changed.connect(self._on_data_changed)
 
-        self.tabs.addTab(self.teams_tab, tr("tab_teams"))
-        self.tabs.addTab(self.players_tab, tr("tab_players"))
-        self.tabs.addTab(self.kits_tab, tr("tab_kits"))
+        self.tabs.addTab(self.teams_tab, "Teams")
+        self.tabs.addTab(self.transfers_tab, "Transfers")
+        self.tabs.addTab(self.cups_tab, "Cups")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
         self.setCentralWidget(self.tabs)
         self.setStatusBar(QStatusBar())
+
+    def _on_tab_changed(self, idx: int) -> None:
+        w = self.tabs.widget(idx)
+        if w is self.transfers_tab:
+            self.transfers_tab.refresh()
+        elif w is self.cups_tab:
+            self.cups_tab.refresh()
+        else:
+            self.teams_tab.refresh()
+        self._update_title_and_status()
 
     def _update_title_and_status(self) -> None:
         dirty_mark = " *" if self.session.is_dirty else ""
         self.setWindowTitle(
-            f"{tr('app_title')} v{__version__} — {self._game_display_name()}{dirty_mark}"
+            f"FL 2027 / PES 2021 Editor AIo {__version__} — {self._game_display_name()}{dirty_mark}"
         )
         db = self.session.db
         edit_txt = (
-            tr("edit_overlay_active", count=self.session.edit_file.edited_player_count)
+            f"EDIT00000000 active ({self.session.edit_file.edited_player_count} edited)"
             if self.session.edit_file is not None
-            else tr("edit_overlay_none")
+            else "EDIT00000000 not loaded"
         )
-        db_src = db.describe_source()
-        status = tr(
-            "status_ready",
-            teams=len(db.teams),
-            players=len(db.players),
-            leagues=len(db.competitions),
-            source=f"{db_src}  •  {edit_txt}",
+        status = (
+            f" {len(db.teams)} teams  |  {len(db.players)} players  |  "
+            f"{len(db.competitions)} competitions  |  Source: {db.describe_source()}  |  {edit_txt}"
         )
         if self.session.is_dirty:
-            status = f"[{tr('status_dirty')}]  " + status
+            status = " [Unsaved changes] " + status
         self.statusBar().showMessage(status)
 
     def _on_data_changed(self) -> None:
+        self._update_title_and_status()
+
+    def _on_transfers_changed(self) -> None:
+        self.teams_tab.refresh()
         self._update_title_and_status()
 
     def _open_squad(self, team_id: int) -> None:
@@ -145,100 +197,177 @@ class MainWindow(QMainWindow):
         dlg.exec()
         if dlg.changed:
             self.teams_tab.refresh()
-            self.players_tab.refresh()
             self._update_title_and_status()
 
     def _open_kits(self, team_id: int) -> None:
-        self.tabs.setCurrentWidget(self.kits_tab)
-        self.kits_tab.select_team(team_id)
+        dlg = GameKitsDialog(self.session, team_id, self)
+        dlg.exec()
+
+    def _open_selection(self, comp_id: int | None) -> None:
+        dlg = SelectionDialog(self.session, initial_comp_id=comp_id, parent=self)
+        dlg.exec()
+        if dlg.changed:
+            self.teams_tab.refresh()
+            self.cups_tab.refresh()
+            self._update_title_and_status()
+
+    def _open_new_team(self) -> None:
+        dlg = NewTeamDialog(self.session, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.teams_tab.refresh()
+            self.transfers_tab.refresh()
+            self._update_title_and_status()
 
     def _save_livecpk(self) -> None:
         try:
             written = self.session.save_livecpk()
             if not written:
-                QMessageBox.information(self, tr("msg_info"), "No hay cambios de base de datos pendientes.")
+                QMessageBox.information(self, "Save", "No pending database changes.")
                 return
-            details = "\n".join(written) + "\n\n" + tr("msg_backup_note")
-            QMessageBox.information(self, tr("msg_info"), tr("msg_saved_ok", details=details))
             self._update_title_and_status()
+            QMessageBox.information(
+                self,
+                "Save",
+                "Saved to Sider livecpk:\n" + "\n".join(written),
+            )
         except Exception as exc:
-            QMessageBox.critical(self, tr("msg_error"), str(exc))
+            QMessageBox.critical(self, "Save", str(exc))
 
     def _save_edit(self) -> None:
         try:
-            saved = self.session.save_edit_file()
-            details = f"{saved}\n\n{tr('msg_backup_note')}"
-            QMessageBox.information(self, tr("msg_info"), tr("msg_saved_ok", details=details))
+            dst = self.session.save_edit_file()
             self._update_title_and_status()
+            QMessageBox.information(self, "Save", f"Saved EDIT00000000:\n{dst}")
         except Exception as exc:
-            QMessageBox.critical(self, tr("msg_error"), str(exc))
+            QMessageBox.critical(self, "Save", str(exc))
+
+    def _save_edit_as(self) -> None:
+        if self.session.edit_file is None:
+            return
+        dst, _ = QFileDialog.getSaveFileName(self, "Save EDIT00000000 as", self.session.edit_file.path)
+        if not dst:
+            return
+        try:
+            saved = self.session.save_edit_file(dst)
+            self._update_title_and_status()
+            QMessageBox.information(self, "Save as", f"Saved EDIT00000000:\n{saved}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Save as", str(exc))
 
     def _save_both(self) -> None:
-        msgs = []
+        lines = []
         try:
             if self.session.db.dirty_tables:
                 written = self.session.save_livecpk()
-                msgs.extend(written)
+                lines.extend(written)
             if self.session.edit_file is not None and (
                 self.session.modified_players
                 or self.session.modified_teams
                 or self.session.modified_squads
                 or self.session.modified_tactics
             ):
-                msgs.append(self.session.save_edit_file())
-            if not msgs:
-                QMessageBox.information(self, tr("msg_info"), "No hay cambios pendientes.")
-                return
-            details = "\n".join(msgs) + "\n\n" + tr("msg_backup_note")
-            QMessageBox.information(self, tr("msg_info"), tr("msg_saved_ok", details=details))
+                lines.append(self.session.save_edit_file())
             self._update_title_and_status()
+            if not lines:
+                QMessageBox.information(self, "Save", "No pending changes to save.")
+            else:
+                QMessageBox.information(self, "Save", "Saved:\n" + "\n".join(lines))
         except Exception as exc:
-            QMessageBox.critical(self, tr("msg_error"), str(exc))
+            QMessageBox.critical(self, "Save", str(exc))
 
-    def _reload_session(self) -> None:
-        if self.session.is_dirty:
-            ans = QMessageBox.question(self, tr("msg_confirm"), tr("msg_unsaved"))
-            if ans != QMessageBox.StandardButton.Yes:
+    def _decrypt_save(self) -> None:
+        kf = self.session.profile.key_file
+        if not kf or not os.path.isfile(kf):
+            kf, _ = QFileDialog.getOpenFileName(self, "Select fl_key.bin / decrypter key")
+            if not kf:
                 return
+        src, _ = QFileDialog.getOpenFileName(self, "Select encrypted save file (EDIT00000000 / SYSTEM00000000)")
+        if not src:
+            return
+        dst, _ = QFileDialog.getSaveFileName(self, "Save decrypted file", src + ".dec")
+        if not dst:
+            return
         try:
-            self.session = EditorSession(self.session.profile)
-            self._build_menus()
-            self._build_central()
-            self._update_title_and_status()
+            with open(kf, "rb") as fh:
+                key_blob = fh.read()
+            n = decrypt_save_file(src, dst, key_blob)
+            QMessageBox.information(self, "Decrypt save file", f"Decrypted {n:,} bytes to:\n{dst}")
         except Exception as exc:
-            QMessageBox.critical(self, tr("msg_error"), str(exc))
+            QMessageBox.critical(self, "Decrypt save file", str(exc))
+
+    def _encrypt_save(self) -> None:
+        kf = self.session.profile.key_file
+        if not kf or not os.path.isfile(kf):
+            kf, _ = QFileDialog.getOpenFileName(self, "Select fl_key.bin / decrypter key")
+            if not kf:
+                return
+        dec_src, _ = QFileDialog.getOpenFileName(self, "Select decrypted .dec file")
+        if not dec_src:
+            return
+        tpl, _ = QFileDialog.getOpenFileName(self, "Select original encrypted save file (for headers)")
+        if not tpl:
+            return
+        dst, _ = QFileDialog.getSaveFileName(self, "Save encrypted file", tpl + ".new")
+        if not dst:
+            return
+        try:
+            with open(kf, "rb") as fh:
+                key_blob = fh.read()
+            n = encrypt_save_file(dec_src, tpl, dst, key_blob)
+            QMessageBox.information(self, "Encrypt save file", f"Encrypted {n:,} bytes to:\n{dst}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Encrypt save file", str(exc))
 
     def _open_settings(self) -> None:
         dlg = SettingsDialog(self.config, self.session.profile, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self._build_menus()
-            self._update_title_and_status()
+            self.config.save()
+            self._reload_session()
+
+    def _reload_session(self) -> None:
+        self.teams_tab.stop_background()
+        try:
+            self.session = EditorSession(self.session.profile)
+        except Exception as exc:
+            QMessageBox.critical(self, "Reload", str(exc))
+            return
+        self._build_menus()
+        self._build_central()
+        self._update_title_and_status()
 
     def _change_lang(self, lang: str) -> None:
-        if lang != self.config.language:
-            self.config.language = lang
-            set_language(lang)
-            self.config.save()
-            self._build_menus()
-            self._build_central()
-            self._update_title_and_status()
+        self.config.language = lang
+        set_language(lang)
+        self.config.save()
+        self.teams_tab.refresh()
+        self.cups_tab.refresh()
+        self._update_title_and_status()
 
     def _request_switch_game(self) -> None:
         if self.session.is_dirty:
-            ans = QMessageBox.question(self, tr("msg_confirm"), tr("msg_unsaved"))
-            if ans != QMessageBox.StandardButton.Yes:
+            if QMessageBox.question(
+                self, "Unsaved changes", "Discard unsaved changes and switch game?"
+            ) != QMessageBox.StandardButton.Yes:
                 return
+        self.teams_tab.stop_background()
         self.switch_game_requested.emit()
 
     def _show_about(self) -> None:
-        QMessageBox.information(self, tr("menu_about"), tr("about_text", version=__version__))
+        QMessageBox.about(
+            self,
+            "About",
+            f"<b>FL 2027 / PES 2021 Editor AIo v{__version__}</b><br><br>"
+            "Port of <b>PES Editor 2013 AIo</b> (PES-GANG/PES-13-EDITOR) to SP Football Life 2027 & PES 2021.<br>"
+            "Built on the technical foundations of FL Mod Studio and blue41 PES2021 Mod Studio.<br><br>"
+            "Safe by design: never modifies original CPK files; writes to Sider livecpk and/or EDIT00000000 with automatic backups.",
+        )
 
     def closeEvent(self, event) -> None:
         if self.session.is_dirty:
-            ans = QMessageBox.question(self, tr("msg_confirm"), tr("msg_unsaved"))
-            if ans != QMessageBox.StandardButton.Yes:
+            if QMessageBox.question(
+                self, "Exit", "You have unsaved changes. Exit anyway?"
+            ) != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-        if hasattr(self, "teams_tab"):
-            self.teams_tab._stop_loader()
-        event.accept()
+        self.teams_tab.stop_background()
+        super().closeEvent(event)

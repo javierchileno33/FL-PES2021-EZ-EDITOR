@@ -1,0 +1,258 @@
+"""Export/Import helpers for FL 2027 teams (.fl27team), players (.fl27player), and emblem/logo PNGs."""
+
+import base64
+import io
+import json
+import os
+
+from PIL import Image
+
+from . import backup
+from .pesdb import FormationSlot, PlayerRecord
+
+
+def fit_emblem_png(img: Image.Image, size: int) -> Image.Image:
+    """Trim transparent borders and center-fit an emblem/logo into a square `size x size` RGBA canvas."""
+    rgba = img.convert("RGBA")
+    bbox = rgba.getbbox()
+    if bbox:
+        rgba = rgba.crop(bbox)
+    w, h = rgba.size
+    if w <= 0 or h <= 0:
+        return Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    margin = max(2, int(size * 0.04))
+    inner = size - margin * 2
+    scale = min(inner / float(w), inner / float(h))
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    resized = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.paste(resized, ((size - nw) // 2, (size - nh) // 2), resized)
+    return canvas
+
+
+def import_team_emblem(
+    out_root: str,
+    team_id: int,
+    src_img_path: str,
+    backup_root: str | None = None,
+) -> list[str]:
+    """Write team emblem PNGs (`e_XXXXXX_r_l.png`, `_r_ll.png`, `_r.png`) into livecpk output root."""
+    img = Image.open(src_img_path)
+    flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
+    os.makedirs(flag_dir, exist_ok=True)
+    written: list[str] = []
+    for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
+        dst = os.path.join(flag_dir, f"e_{team_id:06d}{suffix}")
+        if os.path.isfile(dst):
+            backup.make_backup(dst, backup_root)
+        fitted = fit_emblem_png(img, sz)
+        fitted.save(dst, "PNG")
+        written.append(dst)
+    return written
+
+
+def restore_team_emblem(out_root: str, team_id: int, backup_root: str | None = None) -> list[str]:
+    """Remove editor emblem overrides in `out_root` so original CPK/Sider emblem takes effect."""
+    flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
+    removed: list[str] = []
+    for suffix in ("_r_ll.png", "_r_l.png", "_r.png", "_r_w_l.png", "_r_w.png", "_f_l.png", "_f.png"):
+        dst = os.path.join(flag_dir, f"e_{team_id:06d}{suffix}")
+        if os.path.isfile(dst):
+            backup.make_backup(dst, backup_root)
+            os.remove(dst)
+            removed.append(dst)
+    return removed
+
+
+def import_comp_logo(
+    out_root: str,
+    comp_id: int,
+    src_img_path: str,
+    backup_root: str | None = None,
+) -> list[str]:
+    """Write competition logo PNGs (`emb_XXXX_l.png`, `_ll.png`, `_w_l.png`, `_b_l.png`) into livecpk."""
+    img = Image.open(src_img_path)
+    logo_dir = os.path.join(out_root, "common", "render", "symbol", "emblemLc")
+    os.makedirs(logo_dir, exist_ok=True)
+    written: list[str] = []
+    for suffix, sz in (
+        ("_ll.png", 512),
+        ("_l.png", 256),
+        ("_w_ll.png", 512),
+        ("_w_l.png", 256),
+        ("_b_ll.png", 512),
+        ("_b_l.png", 256),
+    ):
+        dst = os.path.join(logo_dir, f"emb_{comp_id:04d}{suffix}")
+        if os.path.isfile(dst):
+            backup.make_backup(dst, backup_root)
+        fitted = fit_emblem_png(img, sz)
+        fitted.save(dst, "PNG")
+        written.append(dst)
+    return written
+
+
+def restore_comp_logo(out_root: str, comp_id: int, backup_root: str | None = None) -> list[str]:
+    logo_dir = os.path.join(out_root, "common", "render", "symbol", "emblemLc")
+    removed: list[str] = []
+    for suffix in ("_ll.png", "_l.png", "_w_ll.png", "_w_l.png", "_b_ll.png", "_b_l.png"):
+        dst = os.path.join(logo_dir, f"emb_{comp_id:04d}{suffix}")
+        if os.path.isfile(dst):
+            backup.make_backup(dst, backup_root)
+            os.remove(dst)
+            removed.append(dst)
+    return removed
+
+
+def export_player(player: PlayerRecord, dst_path: str) -> None:
+    payload = {
+        "format": "fl27player",
+        "version": 1,
+        "id": player.id,
+        "name": player.name,
+        "shirt_name": player.shirt_name,
+        "raw_b64": base64.b64encode(player.to_bytes()).decode("ascii"),
+    }
+    with open(dst_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, ensure_ascii=False)
+
+
+def import_player_into(target_player: PlayerRecord, src_path: str, keep_id: bool = True) -> None:
+    with open(src_path, encoding="utf-8") as fh:
+        payload = json.load(fh)
+    if payload.get("format") != "fl27player" or "raw_b64" not in payload:
+        raise ValueError("Invalid .fl27player file")
+    raw = base64.b64decode(payload["raw_b64"])
+    imported = PlayerRecord.from_bytes(raw)
+    orig_id = target_player.id
+    target_player.names = list(imported.names)
+    target_player.reg_pos = imported.reg_pos
+    target_player.height = imported.height
+    target_player.weight = imported.weight
+    target_player.age = imported.age
+    target_player.nation = imported.nation
+    target_player.foot = imported.foot
+    target_player.weak_use = imported.weak_use
+    target_player.weak_acc = imported.weak_acc
+    target_player.form = imported.form
+    target_player.injury = imported.injury
+    target_player.style = imported.style
+    target_player.pos_rating = list(imported.pos_rating)
+    target_player.abil = list(imported.abil)
+    target_player.skill = list(imported.skill)
+    target_player.raw = bytearray(imported.raw)
+    if keep_id:
+        target_player.id = orig_id
+    target_player.to_bytes()
+    target_player.dirty = True
+
+
+def export_team(session, team_id: int, dst_path: str) -> None:
+    team = session.db.teams[team_id]
+    squad = session.db.team_squads.get(team_id, [])
+    players_out = []
+    for a in squad:
+        p = session.db.players.get(a.player_id)
+        if p is not None:
+            players_out.append(
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "shirt_num": a.shirt_num,
+                    "raw_b64": base64.b64encode(p.to_bytes()).decode("ascii"),
+                }
+            )
+    form_slots = session.team_formation(team_id, 0)
+    emblem_raw = session.game_files.read_crest(team_id)
+    payload = {
+        "format": "fl27team",
+        "version": 1,
+        "id": team.id,
+        "name": team.name,
+        "short_name": team.short_name,
+        "stadium_id": team.stadium_id,
+        "emblem_b64": base64.b64encode(emblem_raw).decode("ascii") if emblem_raw else None,
+        "formation": [
+            {"place": s.place, "role": s.role, "depth": s.depth, "width": s.width}
+            for s in form_slots
+        ],
+        "players": players_out,
+    }
+    with open(dst_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, ensure_ascii=False)
+
+
+def import_team_into(session, team_id: int, src_path: str) -> dict:
+    with open(src_path, encoding="utf-8") as fh:
+        payload = json.load(fh)
+    if payload.get("format") != "fl27team":
+        raise ValueError("Invalid .fl27team file")
+    team = session.db.teams[team_id]
+    if payload.get("name"):
+        team.name = payload["name"]
+    if payload.get("short_name"):
+        team.short_name = payload["short_name"][:3].upper()
+    if "stadium_id" in payload:
+        team.stadium_id = int(payload["stadium_id"])
+    session.mark_team_modified(team_id)
+
+    # Update formation if provided
+    if payload.get("formation"):
+        slots = [
+            FormationSlot(int(s["place"]), int(s["role"]), int(s["depth"]), int(s["width"]))
+            for s in payload["formation"][:11]
+        ]
+        if len(slots) == 11:
+            session.update_formation(team_id, 0, slots)
+
+    # Import players into existing squad slots (preserving IDs so assignments stay valid)
+    imported_players = payload.get("players", [])
+    cur_squad = session.db.team_squads.get(team_id, [])
+    updated_count = 0
+    for idx, pdata in enumerate(imported_players):
+        if idx >= len(cur_squad):
+            break
+        target_p = session.db.players.get(cur_squad[idx].player_id)
+        if target_p is None:
+            continue
+        raw = base64.b64decode(pdata["raw_b64"])
+        imp = PlayerRecord.from_bytes(raw)
+        orig_id = target_p.id
+        target_p.names = list(imp.names)
+        target_p.reg_pos = imp.reg_pos
+        target_p.height = imp.height
+        target_p.weight = imp.weight
+        target_p.age = imp.age
+        target_p.nation = imp.nation
+        target_p.foot = imp.foot
+        target_p.weak_use = imp.weak_use
+        target_p.weak_acc = imp.weak_acc
+        target_p.form = imp.form
+        target_p.injury = imp.injury
+        target_p.style = imp.style
+        target_p.pos_rating = list(imp.pos_rating)
+        target_p.abil = list(imp.abil)
+        target_p.skill = list(imp.skill)
+        target_p.raw = bytearray(imp.raw)
+        target_p.id = orig_id
+        target_p.to_bytes()
+        session.mark_player_modified(orig_id)
+        if pdata.get("shirt_num"):
+            session.db.set_shirt_number(team_id, orig_id, int(pdata["shirt_num"]))
+        updated_count += 1
+    if updated_count:
+        session.mark_squad_modified(team_id)
+
+    emblem_written = False
+    if payload.get("emblem_b64") and session.profile.output_livecpk_dir():
+        emblem_bytes = base64.b64decode(payload["emblem_b64"])
+        img = Image.open(io.BytesIO(emblem_bytes))
+        flag_dir = os.path.join(session.profile.output_livecpk_dir(), "common", "render", "symbol", "flag")
+        os.makedirs(flag_dir, exist_ok=True)
+        for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
+            fit_emblem_png(img, sz).save(os.path.join(flag_dir, f"e_{team_id:06d}{suffix}"), "PNG")
+        session.game_files.invalidate_crest(team_id)
+        emblem_written = True
+
+    return {"players_updated": updated_count, "emblem_written": emblem_written}

@@ -7,19 +7,30 @@ import re
 from . import cpk
 
 CREST_DIR = "common/render/symbol/flag/"
+COMP_LOGO_DIR = "common/render/symbol/emblemLc/"
 CREST_PATTERNS = (
     "e_%06d_r_l.png",
+    "e_%06d_r_ll.png",
     "e_%06d_r.png",
     "e_%06d_r_w_l.png",
     "e_%06d_r_w.png",
     "e_%06d_f_l.png",
     "e_%06d_f.png",
 )
+COMP_LOGO_PATTERNS = (
+    "emb_%04d_l.png",
+    "emb_%04d_ll.png",
+    "emb_%04d_w_l.png",
+    "emb_%04d_w_ll.png",
+    "emb_%04d_b_l.png",
+    "emb_%04d_b_ll.png",
+)
 FLAG_PATTERNS = ("flag_%03d_l.png", "flag_%03d.png", "flag_%03d_ll.png")
 
 _KEEP_PREFIXES = (
     "common/etc/pesdb/",
     "common/render/symbol/flag/",
+    "common/render/symbol/emblemLc/",
     "common/character0/model/character/uniform/",
     "Asset/model/character/uniform/",
 )
@@ -85,6 +96,7 @@ class GameFiles:
         self.errors: list[str] = []
         self._index: dict[str, cpk.Cpk] = {}
         self._crest_cache: dict[int, bytes | None] = {}
+        self._comp_logo_cache: dict[int, bytes | None] = {}
 
         for path in list_cpk_archives(game_dir):
             try:
@@ -98,7 +110,7 @@ class GameFiles:
 
     def _open_cpk(self, path: str) -> cpk.Cpk:
         st = os.stat(path)
-        key = f"{os.path.basename(path)}|{st.st_size}|{int(st.st_mtime)}|v2"
+        key = f"{os.path.basename(path)}|{st.st_size}|{int(st.st_mtime)}|v3"
         cf = None
         if self.cache_dir:
             os.makedirs(self.cache_dir, exist_ok=True)
@@ -177,6 +189,49 @@ class GameFiles:
                 return data
         self._crest_cache[team_id] = None
         return None
+
+    def invalidate_crest(self, team_id: int) -> None:
+        self._crest_cache.pop(team_id, None)
+
+    def comp_logo_disk_path(self, comp_id: int) -> str | None:
+        for root in self.roots:
+            for pat in COMP_LOGO_PATTERNS:
+                rel = COMP_LOGO_DIR + (pat % comp_id)
+                p = os.path.join(root, *rel.split("/"))
+                if os.path.isfile(p):
+                    return p
+        return None
+
+    def read_comp_logo(self, comp_id: int) -> bytes | None:
+        if comp_id in self._comp_logo_cache:
+            return self._comp_logo_cache[comp_id]
+        for pat in COMP_LOGO_PATTERNS:
+            rel = COMP_LOGO_DIR + (pat % comp_id)
+            data = self.read(rel)
+            if data:
+                self._comp_logo_cache[comp_id] = data
+                return data
+        self._comp_logo_cache[comp_id] = None
+        return None
+
+    def where_comp_logo(self, comp_id: int) -> str | None:
+        for pat in COMP_LOGO_PATTERNS:
+            rel = COMP_LOGO_DIR + (pat % comp_id)
+            w = self.where(rel)
+            if w:
+                return f"{w} ({pat % comp_id})"
+        return None
+
+    def where_crest(self, team_id: int) -> str | None:
+        for pat in CREST_PATTERNS:
+            rel = CREST_DIR + (pat % team_id)
+            w = self.where(rel)
+            if w:
+                return f"{w} ({pat % team_id})"
+        return None
+
+    def invalidate_comp_logo(self, comp_id: int) -> None:
+        self._comp_logo_cache.pop(comp_id, None)
 
     def read_flag(self, country_id: int) -> bytes | None:
         for pat in FLAG_PATTERNS:

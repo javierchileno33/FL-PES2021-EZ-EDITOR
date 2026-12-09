@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 (2026-12-09)
+- **Full PES-13-EDITOR port for SP Football Life 2027 & PES 2021**:
+  - Classic light Windows/Swing-style desktop interface (`1320×760`) matching `PES-GANG/PES-13-EDITOR` (`File`, `Tools`, `Help` menus and exact 3-tab structure: **Teams**, **Transfers**, **Cups**).
+  - **Teams tab**: flat grouped list with bold tinted league headers (`#e1e6f0`) and real club crests; inline **Squad table** (starters highlighted, Move up/down, Shirt No., Edit player, Release, Export/Import `.fl27player`), **Emblem PNG** box (Export, Import to `livecpk`, Restore original), and Export/Import whole team (`.fl27team`).
+  - **Inline LeaguePanel** (click any league header in the Teams list): rename competitions in `CompetitionRegulation.bin`, view/export/import/restore competition logos (`common/render/symbol/emblemLc/emb_XXXX_*.png`), reorder clubs, Sort A-Z / Sort all leagues A-Z, and swap clubs across leagues.
+  - **Transfers tab**: two side-by-side panels (`<Free agents>`, `<All players>`, or any team) with `>>`, `<<`, `<->`, and `Release` buttons.
+  - **Cups tab**: browse domestic, continental, and international cups, rename them, edit their `emblemLc` PNG logos, and add/remove participant teams in `CompetitionEntry.bin`.
+  - **Dedicated Kits window (`Kits...`)**: per-team dialog with two tabs (`Game kits (CPK / livecpk)` and `Sider kits (content/kits)`), 2D front/back + full UV preview, Export PNG, and Import PNG (`-> .ftex`).
+  - **Tools > Team selection: add / remove teams...** (`SelectionDialog`), **Tools > Create new team...** (`NewTeamDialog` cloning `Team.bin`, `PlayerAssignment.bin`, `Tactics.bin`, `TacticsFormation.bin`, `CompetitionEntry.bin`, and emblem), and **Tools > Decrypt / Encrypt a save file...** (`EDIT00000000` / `SYSTEM00000000`).
+
+## 0.1.6 (2026-12-01)
+- Default UI language set to English and translated README.
+
 ## 0.1.5 (2026-12-01)
 - Fixed parsing of `SiderAddons/content/kits/map.txt` (and `content/kit-server/map.txt`) to strip inline `#` / `;` comments added by FL Mod Studio, detecting all custom teams' kits (4,494+ teams).
 - Sorted Sider kit folders naturally (`p1`, `p2`, `p3`... before `g1`, `g2`...).
