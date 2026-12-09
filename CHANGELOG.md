@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.9 (2026-12-09)
+- **Tools > Install FL 2027 New Leagues Engine (Sider Lua)...**: bundles Matozanato's MIT-licensed FL 2027 Sider Lua capacity modules (`fl26caps.lua`, `fl26regs2000.lua`, `fl26hdr255.lua`, `fl26slots465.lua`) and installs + registers them in `sider.ini` in one click (unlocking 8,000 clubs, 2,000 regulations, 465 competition slots, and custom league IDs `150+` in `FL_2027.exe`).
+
 ## 0.2.8 (2026-12-09)
 - **Critical fix — Starting XI double-permutation (`PlayerAssignment.bin` + `EDIT00000000`)**: stopped overwriting `AssignmentRecord.order` when displaying the `EDIT00000000` Game Plan lineup in the UI, preventing `FL_2027.exe` from applying `lineup_order` twice and filling Starting XIs with defenders/GKs.
 - **Critical fix — Match entry crash on newly created teams (`Tactics.bin`)**: `create_new_team()` now clones **both** required `Tactics.bin` rows (and all 2 × 33 = 66 `TacticsFormation.bin` slots) instead of only 1 row, matching all 745 vanilla teams in `data_s2627.cpk`.

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..config import AppConfig
 from ..core.editfile import decrypt_save_file, encrypt_save_file
-from ..core.session import EditorSession
+from ..core.session import EditorSession, install_fl27_leagues_engine
 from ..i18n import set_language, tr
 from .cups_tab import CupsTab
 from .kits_dialog import GameKitsDialog
@@ -120,6 +120,10 @@ class MainWindow(QMainWindow):
         act_reset_edit = QAction("Reset EDIT00000000 (backup & regenerate in-game)...", self)
         act_reset_edit.triggered.connect(self._reset_edit_file)
         m_tools.addAction(act_reset_edit)
+
+        act_lua_eng = QAction("Install FL 2027 New Leagues Engine (Sider Lua)...", self)
+        act_lua_eng.triggered.connect(self._install_fl27_engine)
+        m_tools.addAction(act_lua_eng)
 
         m_tools.addSeparator()
         act_dec = QAction("Decrypt a save file...", self)
@@ -280,6 +284,35 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._update_title_and_status()
         QMessageBox.information(self, "Reset EDIT00000000", f"Backed up to:\n{bak}")
+
+    def _install_fl27_engine(self) -> None:
+        sdir = self.session.profile.sider_dir
+        if not sdir or not os.path.isdir(sdir):
+            QMessageBox.warning(self, "FL 2027 Engine", "Configure SiderAddons folder first in Tools > Settings.")
+            return
+        ans = QMessageBox.question(
+            self,
+            "Install FL 2027 New Leagues Engine",
+            "Install Matozanato's MIT-licensed Sider Lua expansion modules\n"
+            "(fl26caps.lua, fl26regs2000.lua, fl26hdr255.lua, fl26slots465.lua)\n"
+            f"into:\n{sdir}\\modules\n\nand register them in sider.ini (with backup)?\n\n"
+            "This unlocks 8,000 teams, 2,000 regulations, 465 competition slots and custom league IDs (150+) in FL_2027.exe.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from ..config import BACKUP_DIR
+            bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
+            installed = install_fl27_leagues_engine(sdir, backup_root=bdir)
+            QMessageBox.information(
+                self,
+                "FL 2027 Engine Installed",
+                f"Installed {len(installed)} Sider Lua modules and updated sider.ini:\n"
+                + "\n".join(os.path.basename(p) for p in installed)
+                + "\n\nLaunch the game via FL 2027 start.exe (with Sider).",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "FL 2027 Engine", str(exc))
 
     def _save_livecpk(self) -> None:
         try:

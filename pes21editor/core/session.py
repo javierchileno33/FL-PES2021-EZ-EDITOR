@@ -1,6 +1,8 @@
 """Unified EditorSession: loads GameFiles + PesDatabase + optional EDIT00000000 overlay, saves safely."""
 
 import os
+import shutil
+import sys
 
 from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
 from . import backup
@@ -8,6 +10,67 @@ from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
 from .pesdb import PesDatabase
+
+FL27_LUA_MODULES = (
+    "fl26caps.lua",
+    "fl26regs2000.lua",
+    "fl26hdr255.lua",
+    "fl26slots465.lua",
+)
+
+
+def _resources_dir() -> str:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return os.path.join(sys._MEIPASS, "pes21editor", "resources")
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources")
+
+
+def install_fl27_leagues_engine(sider_dir: str, backup_root: str | None = None) -> list[str]:
+    """Install Matozanato's MIT-licensed FL 2027 Sider Lua capacity modules into `sider_dir\\modules`
+    and register them in `sider.ini` (with automatic backup).
+    """
+    if not sider_dir or not os.path.isdir(sider_dir):
+        raise ValueError("Sider folder not configured or does not exist.")
+    src_dir = os.path.join(_resources_dir(), "sider_fl27")
+    if not os.path.isdir(src_dir):
+        raise FileNotFoundError(f"Bundled Sider Lua modules not found: {src_dir}")
+
+    mod_dir = os.path.join(sider_dir, "modules")
+    os.makedirs(mod_dir, exist_ok=True)
+    installed: list[str] = []
+    for name in FL27_LUA_MODULES:
+        src = os.path.join(src_dir, name)
+        dst = os.path.join(mod_dir, name)
+        if os.path.isfile(src):
+            shutil.copy2(src, dst)
+            installed.append(dst)
+
+    ini_path = os.path.join(sider_dir, "sider.ini")
+    if os.path.isfile(ini_path):
+        backup.make_backup(ini_path, backup_root)
+        with open(ini_path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+        lower_set = {m.lower() for m in FL27_LUA_MODULES}
+        cleaned = [
+            ln for ln in lines
+            if not any(m in ln.lower() for m in lower_set)
+            and "fl 2027 new leagues engine" not in ln.lower()
+        ]
+        block = ["\n; FL 2027 New Leagues Engine (Matozanato, MIT)\n"] + [
+            f'\tlua.module = "{m}"\n' for m in FL27_LUA_MODULES
+        ]
+        insert_idx = None
+        for i, ln in enumerate(cleaned):
+            if ln.strip().lower().startswith("luajit.ext.enabled"):
+                insert_idx = i + 1
+                break
+        if insert_idx is None:
+            cleaned.extend(block)
+        else:
+            cleaned[insert_idx:insert_idx] = block
+        with open(ini_path, "w", encoding="utf-8") as fh:
+            fh.writelines(cleaned)
+    return installed
 
 
 def ensure_sider_livecpk_root(sider_dir: str, folder_name: str, backup_root: str | None = None) -> bool:

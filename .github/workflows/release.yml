@@ -50,6 +50,7 @@ jobs:
         if: steps.chk.outputs.exists == '0'
         run: >
           python -m PyInstaller --noconfirm --onefile --windowed
+          --add-data "pes21editor/resources;pes21editor/resources"
           --name "FL-PES.2021.MEGAEDITOR.${{ steps.v.outputs.ver }}"
           run_editor.py
 
