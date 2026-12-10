@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.16 (2026-12-10)
+- **Cups tab split into three sub-tabs** so each kind of competition is edited on its own:
+  - **Menu cups**: the 9 tournaments played from the main menu (Cup mode): UEFA EURO, UEFA Champions League, UEFA Europa League, Copa Libertadores, AFC Champions League, FIFA World Cup, Copa América, AFC Asian Cup and Custom Cup ("Cup"). The game has no data flag for them (the list is in `FL_2027.exe`), so they are matched by their `Competition.bin` code. *Delete* is hidden here.
+  - **Master League cups**: domestic cups, super cups, promotion play-offs, pre-season friendly cups (`CHAMPIONS_CUP_*`, not listed before), Club World Cup, UEFA Super Cup, etc., each tagged with its kind.
+  - **Leagues**: domestic leagues (`reg_type` 4 / 5 / 9), tagged D1 / D2 / New. Adding a team to a league moves it out of its old league (a club can enter any number of cups).
+- Fixed the cups list jumping to another competition after adding/removing a team or renaming; the team counts in the list now update right away.
+
 ## 0.2.15 (2026-12-10)
 - **Flag next to new leagues in Select Team** (new shared module `core/leagueflags.py`): the game does not read that flag from `Competition.bin` (`area`); `FL_2027.exe` answers it from a hard-coded list of 23 `{slot -> country}` pairs, so leagues on the free native `reg_id`s (`11, 60, 61, ...`, e.g. Primera B de Chile) never had one. On save, the tools now write the Sider module `SiderAddons\modules\flflags.lua` (hook by Stagnant09 / Matozanato's `fl26comptab.lua`, MIT) with `{reg_id -> country}` for every new league and register it in `sider.ini`. The country comes from the league's `area` (Chile -> `flag_147`) unless a flag was chosen by hand.
 - **Competition tables no longer shadowed**: when saving, the `Competition*.bin` tables already present in the tool's own livecpk folder are rewritten too, so an old copy there cannot hide the newer one written by the other tool once this folder moves first in `sider.ini` (doc 10).

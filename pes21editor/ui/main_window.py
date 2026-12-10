@@ -3,7 +3,7 @@
 Exact 3-tab structure:
   - Teams (flat grouped list + Team view with inline Squad + inline LeaguePanel)
   - Transfers (two side-by-side lists with >>, <<, <->, Release)
-  - Cups (domestic, continental, and international cups with logo & teams)
+  - Cups (sub-tabs: menu cups, Master League cups, leagues — name, logo & teams)
 """
 
 import os

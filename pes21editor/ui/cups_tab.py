@@ -1,7 +1,13 @@
 """Cups tab — modeled directly on PES-13-EDITOR's `CupPanel.java`.
 
-Left: list of domestic, continental, and international cups.
-Right: cup name (CompetitionRegulation.bin), logo PNG (emblemLc), and participant teams (CompetitionEntry.bin).
+Three sub-tabs, one per kind of competition (FL-PES-2021-CONOCIMIENTO doc 02):
+  - Menu cups: the tournaments played straight from the game's main menu (Cup mode).
+  - Master League cups: domestic cups, super cups, play-offs, pre-season and the
+    continental competitions a club only plays inside Master League.
+  - Leagues: domestic leagues (reg_type 4 / 5 / 9) and custom leagues.
+
+Each sub-tab: list on the left; on the right the name (CompetitionRegulation.bin),
+logo PNG (emblemLc), and participant teams (CompetitionEntry.bin).
 """
 
 import os
@@ -19,25 +25,165 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ..config import BACKUP_DIR
 from ..core import ftex, team_io
+from ..core.pesdb import CompetitionRecord
 from ..core.session import EditorSession
 from ..i18n import get_language
 from .league_panel import _ClubPickDialog
 from .theme import pil_to_qpixmap
 
+KIND_MENU = "menu"
+KIND_ML = "ml"
+KIND_LEAGUE = "league"
+
+# Cups the game offers in its main menu (Cup mode), in the menu's order.
+# The game data has no flag for this: FL_2027.exe hard-codes the list, so it is
+# matched by Competition.bin code (checked with Javier on FL 2027, 2026-12-10).
+MENU_CUP_CODES = (
+    "EURO",
+    "UEFA_CHAMPIONS_LEAGUE",
+    "UEFA_EUROPE_LEAGUE",
+    "COPA_LIBERTADORES",
+    "AFC_CHAMPIONS_LEAGUE",
+    "FIFA_WORLD_CUP",
+    "COPA_AMERICA",
+    "AFC_ASIA_CUP",
+    "CUSTOM_CUP",
+)
+
+# Codes that are not competitions a user would edit (friendlies, training, testimonials).
+_NOT_A_CUP_PREFIXES = ("SPE_",)
+
+
+def ml_cup_kind(comp: CompetitionRecord) -> str:
+    """Short label of what a Master League cup is, from its code and area."""
+    code = comp.code.upper()
+    if code.startswith("CHAMPIONS_CUP_"):
+        return "Pre-season"
+    if "SUPER_CUP" in code:
+        return "Super cup"
+    if "PLAYOFF" in code:
+        return "Play-off"
+    if comp.area == 26:  # 26 = custom / special (e.g. World Selection Challenge)
+        return "Special"
+    if comp.area in (1, 25):  # 1 = clubs international, 25 = national teams
+        return "International"
+    return "Domestic cup"
+
+
+def league_kind(comp: CompetitionRecord) -> str:
+    code = comp.code.upper()
+    for d in ("D1", "D2", "D3"):
+        if f"_{d}_" in code:
+            return d
+    if code == "CUSTOM_LEAGUE":
+        return "Custom (menu)"
+    if comp.id >= 150:
+        return "New"
+    return "League"
+
+
+def competitions_of_kind(db, kind: str) -> list[CompetitionRecord]:
+    comps = db.competitions
+    if kind == KIND_MENU:
+        by_code = {c.code: c for c in comps.values()}
+        return [by_code[code] for code in MENU_CUP_CODES if code in by_code]
+    if kind == KIND_LEAGUE:
+        return sorted((c for c in comps.values() if c.is_league), key=lambda c: c.id)
+    menu = set(MENU_CUP_CODES)
+    out = [c for c in db.cups_list() if c.code not in menu and not c.code.startswith(_NOT_A_CUP_PREFIXES)]
+    seen = {c.id for c in out}
+    # Pre-season friendly cups (CHAMPIONS_CUP_*) are Master League tournaments too.
+    out += [c for c in comps.values() if c.code.startswith("CHAMPIONS_CUP_") and c.id not in seen]
+    out.sort(key=lambda c: c.id)
+    return out
+
+
+_KIND_TEXT = {
+    KIND_MENU: (
+        "Cups playable from the main menu",
+        "Played from the game's main menu (Cup mode). The list comes from the game executable, "
+        "so cups cannot be added here; you can rename them, change the logo and the eligible teams.",
+        "Filter menu cups...",
+        "Cup",
+    ),
+    KIND_ML: (
+        "Master League cups",
+        "Domestic cups, super cups, play-offs, pre-season and international club cups "
+        "that a team plays inside Master League.",
+        "Filter Master League cups...",
+        "Cup",
+    ),
+    KIND_LEAGUE: (
+        "Leagues",
+        "Domestic leagues (league tables) and new leagues. Adding a team here moves it out of its old league.",
+        "Filter leagues...",
+        "League",
+    ),
+}
+
 
 class CupsTab(QWidget):
+    """Container with one sub-tab per kind of competition."""
+
     data_changed = Signal()
 
     def __init__(self, session: EditorSession, parent=None):
         super().__init__(parent)
         self.session = session
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.sub_tabs = QTabWidget()
+        self.panel_menu = CompetitionPanel(session, KIND_MENU)
+        self.panel_ml = CompetitionPanel(session, KIND_ML)
+        self.panel_leagues = CompetitionPanel(session, KIND_LEAGUE)
+        self.panels = (self.panel_menu, self.panel_ml, self.panel_leagues)
+        self.sub_tabs.addTab(self.panel_menu, "Menu cups")
+        self.sub_tabs.addTab(self.panel_ml, "Master League cups")
+        self.sub_tabs.addTab(self.panel_leagues, "Leagues")
+        for p in self.panels:
+            p.data_changed.connect(self._on_panel_changed)
+        self.sub_tabs.currentChanged.connect(self._on_sub_tab_changed)
+        lay.addWidget(self.sub_tabs)
+
+    def _current_panel(self) -> "CompetitionPanel":
+        return self.sub_tabs.currentWidget()
+
+    def _on_sub_tab_changed(self, _idx: int) -> None:
+        self._current_panel().ensure_loaded()
+
+    def _on_panel_changed(self) -> None:
+        sender = self.sender()
+        for p in self.panels:
+            if p is not sender:
+                p.mark_stale()
+        self.data_changed.emit()
+
+    def ensure_loaded(self) -> None:
+        self._current_panel().ensure_loaded()
+
+    def refresh(self) -> None:
+        for p in self.panels:
+            p.mark_stale()
+        self._current_panel().refresh()
+
+
+class CompetitionPanel(QWidget):
+    data_changed = Signal()
+
+    def __init__(self, session: EditorSession, kind: str, parent=None):
+        super().__init__(parent)
+        self.session = session
+        self.kind = kind
         self._current_cid: int | None = None
+        title, help_text, placeholder, noun = _KIND_TEXT[kind]
+        self._noun = noun
 
         root = QHBoxLayout(self)
         root.setContentsMargins(4, 4, 4, 4)
@@ -45,13 +191,18 @@ class CupsTab(QWidget):
         root.addWidget(splitter)
 
         # Left: Cups and tournaments list
-        left_grp = QGroupBox("Cups and tournaments")
+        left_grp = QGroupBox(title)
         left_grp.setMinimumWidth(260)
         l_lay = QVBoxLayout(left_grp)
         l_lay.setSpacing(4)
 
+        lbl_help = QLabel(help_text)
+        lbl_help.setWordWrap(True)
+        lbl_help.setStyleSheet("color: #555555; font-size: 10px;")
+        l_lay.addWidget(lbl_help)
+
         self.ed_search = QLineEdit()
-        self.ed_search.setPlaceholderText("Filter cups...")
+        self.ed_search.setPlaceholderText(placeholder)
         self.ed_search.textChanged.connect(self._fill_cups)
         l_lay.addWidget(self.ed_search)
 
@@ -69,7 +220,7 @@ class CupsTab(QWidget):
         top = QHBoxLayout()
         top.setSpacing(6)
 
-        grp_set = QGroupBox("Cup (CompetitionRegulation.bin)")
+        grp_set = QGroupBox(f"{noun} (CompetitionRegulation.bin)")
         s_lay = QVBoxLayout(grp_set)
         row = QHBoxLayout()
         row.addWidget(QLabel("Name:"))
@@ -79,12 +230,14 @@ class CupsTab(QWidget):
         self.btn_apply.clicked.connect(self._apply_name)
         self.btn_reset = QPushButton("Reset name")
         self.btn_reset.clicked.connect(self._reset_name)
-        self.btn_del_cup = QPushButton("Delete cup")
+        self.btn_del_cup = QPushButton(f"Delete {noun.lower()}")
         self.btn_del_cup.setStyleSheet("color: #b91c1c;")
         self.btn_del_cup.clicked.connect(self._delete_cup)
         row.addWidget(self.btn_apply)
         row.addWidget(self.btn_reset)
         row.addWidget(self.btn_del_cup)
+        # Menu cups are hard-coded in the game executable: deleting one would only break the menu.
+        self.btn_del_cup.setVisible(kind != KIND_MENU)
         s_lay.addLayout(row)
 
         self.lbl_info = QLabel(" ")
@@ -144,7 +297,7 @@ class CupsTab(QWidget):
         r_lay.addWidget(grp_teams, 1)
 
         splitter.addWidget(right)
-        splitter.setSizes([310, 980])
+        splitter.setSizes([330, 960])
         self._initialized = False
 
     def ensure_loaded(self) -> None:
@@ -152,26 +305,45 @@ class CupsTab(QWidget):
             self._initialized = True
             self._fill_cups()
 
+    def mark_stale(self) -> None:
+        """Data changed elsewhere: reload next time this sub-tab is shown."""
+        self._initialized = False
+
+    def _tag(self, c: CompetitionRecord) -> str:
+        if self.kind == KIND_ML:
+            return f"{ml_cup_kind(c)} · "
+        if self.kind == KIND_LEAGUE:
+            return f"{league_kind(c)} · "
+        return ""
+
     def _fill_cups(self) -> None:
-        self.lst_cups.clear()
+        # Rebuild without firing selection signals (clear()/addItem() would move the
+        # selection to another competition), then show the kept one once.
+        keep = self._current_cid
         q = self.ed_search.text().strip().lower()
         lang = get_language()
-        cups = self.session.db.cups_list()
-        sel_item = None
-        for c in cups:
-            nm = c.display_name(lang)
-            if q and q not in nm.lower() and q not in c.code.lower() and q != str(c.id):
-                continue
-            cnt = len(self.session.db.comp_teams.get(c.id, []))
-            it = QListWidgetItem(f"  {nm}   [{cnt}]  ({c.id})")
-            it.setData(Qt.ItemDataRole.UserRole, c.id)
-            self.lst_cups.addItem(it)
-            if c.id == self._current_cid:
-                sel_item = it
-        if sel_item is not None:
-            self.lst_cups.setCurrentItem(sel_item)
-        elif self.lst_cups.count() > 0:
-            self.lst_cups.setCurrentRow(0)
+        cups = competitions_of_kind(self.session.db, self.kind)
+        sel_row = -1
+        self.lst_cups.blockSignals(True)
+        try:
+            self.lst_cups.clear()
+            for c in cups:
+                nm = c.display_name(lang)
+                if q and q not in nm.lower() and q not in c.code.lower() and q != str(c.id):
+                    continue
+                cnt = len(self.session.db.comp_teams.get(c.id, []))
+                it = QListWidgetItem(f"  {self._tag(c)}{nm}   [{cnt}]  ({c.id})")
+                it.setData(Qt.ItemDataRole.UserRole, c.id)
+                self.lst_cups.addItem(it)
+                if c.id == keep:
+                    sel_row = self.lst_cups.count() - 1
+            if sel_row < 0 and self.lst_cups.count() > 0:
+                sel_row = 0
+            self.lst_cups.setCurrentRow(sel_row)
+        finally:
+            self.lst_cups.blockSignals(False)
+        if sel_row >= 0:
+            self._on_cup_selected(self.lst_cups.item(sel_row))
 
     def _on_cup_selected(self, item: QListWidgetItem | None, _prev=None) -> None:
         if item is None:
@@ -241,8 +413,8 @@ class CupsTab(QWidget):
             return
         ans = QMessageBox.question(
             self,
-            "Delete cup",
-            f"Delete cup '{comp.display_name(get_language())}' (ID {cid})?\n\n"
+            f"Delete {self._noun.lower()}",
+            f"Delete {self._noun.lower()} '{comp.display_name(get_language())}' (ID {cid})?\n\n"
             "Participant clubs will NOT be deleted.\n"
             "Changes take effect after File > Save.",
         )
@@ -258,7 +430,7 @@ class CupsTab(QWidget):
             return
         raw = self.session.game_files.read_comp_logo(self._current_cid)
         if not raw:
-            QMessageBox.information(self, "Export PNG", "No logo found for this cup.")
+            QMessageBox.information(self, "Export PNG", f"No logo found for this {self._noun.lower()}.")
             return
         dst, _ = QFileDialog.getSaveFileName(
             self, "Export cup logo", f"emb_{self._current_cid:04d}.png", "PNG Images (*.png)"
@@ -312,10 +484,12 @@ class CupsTab(QWidget):
             for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower())
             if tid not in existing
         ]
-        dlg = _ClubPickDialog("Add team to cup", "Select a team to add:", items, self)
+        dlg = _ClubPickDialog(f"Add team to {self._noun.lower()}", "Select a team to add:", items, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
-            if self.session.db.add_team_to_comp(dlg.selected_id, self._current_cid, remove_from_other_league=False):
-                self._show_cup(self._current_cid)
+            # A club plays in one league only; it can enter any number of cups.
+            move = self.kind == KIND_LEAGUE
+            if self.session.db.add_team_to_comp(dlg.selected_id, self._current_cid, remove_from_other_league=move):
+                self._fill_cups()
                 self.data_changed.emit()
 
     def _remove_team(self) -> None:
@@ -326,7 +500,7 @@ class CupsTab(QWidget):
             return
         tid = int(it.data(Qt.ItemDataRole.UserRole))
         if self.session.db.remove_team_from_comp(tid, self._current_cid):
-            self._show_cup(self._current_cid)
+            self._fill_cups()
             self.data_changed.emit()
 
     def refresh(self) -> None:
