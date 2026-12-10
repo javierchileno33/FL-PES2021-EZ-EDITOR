@@ -1,4 +1,4 @@
 """FL/PES 2021 MEGAEDITOR."""
 
-__version__ = "0.2.29"
+__version__ = "0.3.0"
 APP_NAME = "FL/PES 2021 MEGAEDITOR"

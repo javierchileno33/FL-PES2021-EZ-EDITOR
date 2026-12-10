@@ -232,6 +232,20 @@ class TeamsTab(QWidget):
         io_row.addWidget(self.btn_del_team)
         io_row.addStretch()
         i_lay.addLayout(io_row)
+
+        pack_row = QHBoxLayout()
+        self.btn_exp_pack = QPushButton("Export FULL pack (.fl27pack)...")
+        self.btn_exp_pack.setToolTip("Team data + crest + kits + faces + tattoos, to move the club to another installation")
+        self.btn_exp_pack.clicked.connect(self._export_pack)
+        self.btn_imp_pack = QPushButton("Import FULL pack...")
+        self.btn_imp_pack.clicked.connect(self._import_pack)
+        self.btn_undo_pack = QPushButton("Undo last pack import")
+        self.btn_undo_pack.clicked.connect(self._undo_pack)
+        pack_row.addWidget(self.btn_exp_pack)
+        pack_row.addWidget(self.btn_imp_pack)
+        pack_row.addWidget(self.btn_undo_pack)
+        pack_row.addStretch()
+        i_lay.addLayout(pack_row)
         mid.addWidget(grp_info, 1)
 
         # Right Emblem box (like PES-13-EDITOR emblemBox())
@@ -729,6 +743,87 @@ class TeamsTab(QWidget):
             )
         except Exception as exc:
             QMessageBox.critical(self, "Import team", str(exc))
+
+    def _export_pack(self) -> None:
+        if self._current_tid is None:
+            return
+        from ..core import teampack
+
+        t = self.session.db.teams[self._current_tid]
+        safe = "".join(c if c.isalnum() or c in " _-" else "_" for c in t.name).strip() or str(t.id)
+        dst, _ = QFileDialog.getSaveFileName(
+            self, "Export full pack", f"{safe}.fl27pack", "FL27 Pack (*.fl27pack)"
+        )
+        if not dst:
+            return
+        try:
+            m = teampack.export_pack(self.session, [self._current_tid], dst)
+        except Exception as exc:
+            QMessageBox.critical(self, "Export pack", str(exc))
+            return
+        r = m["teams"][0]
+        QMessageBox.information(
+            self,
+            "Export pack",
+            f"Exported {r['name']} to:\n{dst}\n\nPlayers: {r['players']}\nCrest files: {r['crests']}\n"
+            f"Kit definitions: {r['kit_defs']}, kit textures: {r['kit_textures']}, Kitserver files: {r['sider_files']}\n"
+            f"Players with a real face: {r['faces']} (tattoo textures: {r['tattoos']})",
+        )
+
+    def _import_pack(self) -> None:
+        if self._current_tid is None:
+            return
+        from ..core import teampack
+
+        src, _ = QFileDialog.getOpenFileName(self, "Import full pack", "", "FL27 Pack (*.fl27pack)")
+        if not src:
+            return
+        try:
+            m = teampack.read_manifest(src)
+            if len(m.get("teams", [])) != 1:
+                QMessageBox.information(
+                    self, "Import pack", "This pack has several clubs (a league). Use the league import."
+                )
+                return
+            name = m["teams"][0].get("name", "?")
+            t = self.session.db.teams[self._current_tid]
+            if QMessageBox.question(
+                self,
+                "Import pack",
+                f"Replace {t.name} with {name} (data, squad, crest, kits, faces)?\n"
+                "Every file overwritten is backed up and can be undone with 'Undo last pack import'. "
+                "The database part is applied in memory: it reaches disk with File > Save.",
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            res = teampack.import_pack(self.session, src, {0: self._current_tid})
+            self._icon_cache.pop(self._current_tid, None)
+            self.refresh()
+            self.data_changed.emit()
+            r = res["teams"][0]
+            QMessageBox.information(
+                self,
+                "Import pack",
+                f"Imported {name}: {r['players_updated']} players, {r['crests']} crest files, "
+                f"{r['kit_files']} kit files, {r['face_files']} face files, {r['appearance']} appearance records.\n"
+                "Use File > Save to write the database.",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Import pack", str(exc))
+
+    def _undo_pack(self) -> None:
+        from ..core import teampack
+
+        try:
+            n = teampack.undo_last_import(self.session)
+        except Exception as exc:
+            QMessageBox.warning(self, "Undo pack import", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "Undo pack import",
+            f"Restored {n} files. Database edits are not saved until File > Save: close without saving "
+            "(or press F5) to drop them.",
+        )
 
     def _export_emblem(self) -> None:
         if self._current_tid is None:

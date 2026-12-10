@@ -189,7 +189,7 @@ def import_player_into(target_player: PlayerRecord, src_path: str, keep_id: bool
     target_player.dirty = True
 
 
-def export_team(session, team_id: int, dst_path: str) -> None:
+def team_payload(session, team_id: int) -> dict:
     team = session.db.teams[team_id]
     squad = session.db.team_squads.get(team_id, [])
     players_out = []
@@ -220,6 +220,11 @@ def export_team(session, team_id: int, dst_path: str) -> None:
         ],
         "players": players_out,
     }
+    return payload
+
+
+def export_team(session, team_id: int, dst_path: str) -> None:
+    payload = team_payload(session, team_id)
     with open(dst_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2, ensure_ascii=False)
 
@@ -229,6 +234,11 @@ def import_team_into(session, team_id: int, src_path: str) -> dict:
         payload = json.load(fh)
     if payload.get("format") != "fl27team":
         raise ValueError("Invalid .fl27team file")
+    return apply_team_payload(session, team_id, payload)
+
+
+def apply_team_payload(session, team_id: int, payload: dict) -> dict:
+    """Apply a ``fl27team`` payload (also the ``team.json`` inside a ``.fl27pack``) to ``team_id``."""
     team = session.db.teams[team_id]
     if payload.get("name"):
         team.name = payload["name"]
