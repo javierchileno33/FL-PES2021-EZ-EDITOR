@@ -18,9 +18,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.appearance import AppearanceIndex
 from ..core.pesdb import ABILITIES, ABILITIES_ES, PLAYING_STYLES, POSITIONS, SKILLS, PlayerRecord
 from ..core.session import EditorSession
 from ..i18n import get_language, tr
+from .theme import pil_to_qpixmap
 from .player_tooltips import (
     ABILITY_TIPS_EN,
     ABILITY_TIPS_ES,
@@ -76,6 +78,7 @@ class PlayerDialog(QDialog):
         tabs.addTab(self._build_abilities_tab(), tr("player_abilities"))
         tabs.addTab(self._build_positions_tab(), tr("player_positions"))
         tabs.addTab(self._build_skills_tab(), tr("player_skills"))
+        tabs.addTab(self._build_appearance_tab(), tr("player_appearance"))
 
         btns = QHBoxLayout()
         btns.addStretch()
@@ -93,6 +96,10 @@ class PlayerDialog(QDialog):
         form = QFormLayout(w)
         form.setContentsMargins(16, 16, 16, 16)
         form.setSpacing(10)
+
+        self.ed_pid = QLineEdit(str(self.player.id))
+        self.ed_pid.setReadOnly(True)
+        self.ed_pid.setStyleSheet("font-weight: 700;")
 
         self.ed_name = QLineEdit(self.player.name)
         self.ed_shirt = QLineEdit(self.player.shirt_name)
@@ -152,6 +159,7 @@ class PlayerDialog(QDialog):
         if 0 <= self.player.style < len(PLAYING_STYLES):
             self.cmb_style.setCurrentIndex(self.player.style)
 
+        form.addRow(tr("lbl_player_id"), self.ed_pid)
         form.addRow(tr("lbl_full_name"), self.ed_name)
         form.addRow(tr("lbl_shirt_name"), self.ed_shirt)
         form.addRow(tr("lbl_reg_pos"), self.cmb_pos)
@@ -251,6 +259,97 @@ class PlayerDialog(QDialog):
             cb.setToolTip(tips[idx])
             self.skill_checks.append(cb)
             grid.addWidget(cb, idx // 3, idx % 3)
+        scroll.setWidget(w)
+        return scroll
+
+    def _appearance_index(self) -> AppearanceIndex:
+        idx = getattr(self.session, "_appearance_index", None)
+        if idx is None:
+            gf = getattr(self.session, "game_files", None)
+            sider_dir = getattr(self.session, "sider_dir", "") or ""
+            idx = AppearanceIndex(gf, sider_dir)
+            self.session._appearance_index = idx
+        return idx
+
+    def _build_appearance_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        w = QWidget()
+        outer = QVBoxLayout(w)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(12)
+
+        idx = self._appearance_index()
+        look = idx.look(self.player.id)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        ok_css = "color: #1b5e20; font-weight: 700;"
+        no_css = "color: #b26a00; font-weight: 700;"
+
+        if look.has_face:
+            face_txt, css = tr("app_face_real", src=look.face_source), ok_css
+        elif look.regen_face:
+            face_txt, css = tr("app_face_regen", kind=look.regen_face), ok_css
+        else:
+            face_txt, css = tr("app_face_none"), no_css
+        self.lbl_app_face = QLabel(face_txt)
+        self.lbl_app_face.setStyleSheet(css)
+        self.lbl_app_face.setWordWrap(True)
+        form.addRow(tr("app_face"), self.lbl_app_face)
+
+        if look.has_tattoos:
+            parts = ", ".join(f"{tr('app_part_' + part)} ({name}, {src})" for part, name, src in look.tattoos)
+            tat_txt, css = f"{tr('app_yes')}: {parts}", ok_css
+        elif look.has_face:
+            tat_txt, css = tr("app_tattoos_none"), ""
+        else:
+            tat_txt, css = tr("app_tattoos_noface"), ""
+        self.lbl_app_tattoos = QLabel(tat_txt)
+        self.lbl_app_tattoos.setStyleSheet(css)
+        self.lbl_app_tattoos.setWordWrap(True)
+        form.addRow(tr("app_tattoos"), self.lbl_app_tattoos)
+
+        lbl_rec = QLabel(tr("app_yes") if look.has_appearance_record else tr("app_no"))
+        form.addRow(tr("app_record"), lbl_rec)
+
+        if look.face_files:
+            lbl_files = QLabel("\n".join(look.face_files))
+            lbl_files.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            lbl_files.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+            form.addRow(tr("app_files"), lbl_files)
+        outer.addLayout(form)
+
+        # Texture thumbnails (face + tattoos), decoded on demand
+        thumbs = QHBoxLayout()
+        names = []
+        if look.has_face:
+            names.append(("face_bsm_alp.ftex", tr("app_preview_face")))
+        names += [(name, f"{tr('app_tattoos')}: {tr('app_part_' + part)}") for part, name, _ in look.tattoos]
+        for name, caption in names:
+            img = idx.read_texture(self.player.id, name)
+            if img is None:
+                continue
+            img.thumbnail((220, 220))
+            box = QVBoxLayout()
+            pic = QLabel()
+            pic.setPixmap(pil_to_qpixmap(img))
+            pic.setAlignment(Qt.AlignCenter)
+            cap = QLabel(caption)
+            cap.setAlignment(Qt.AlignCenter)
+            box.addWidget(pic)
+            box.addWidget(cap)
+            thumbs.addLayout(box)
+        thumbs.addStretch()
+        outer.addLayout(thumbs)
+
+        hint = QLabel(tr("app_help"))
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            "background-color: #e8f1fb; border: 1px solid #b6d4fe; border-radius: 4px; padding: 6px 8px; color: #084298;"
+        )
+        outer.addWidget(hint)
+        outer.addStretch()
         scroll.setWidget(w)
         return scroll
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.25 (2026-12-10)
+- **Edit Player shows the player ID** (read only, first row of *Basic Info*).
+- **New "Appearance" tab in Edit Player** (read only, new MEGA-only `core/appearance.py`):
+  - *Face*: whether the player has a real face (`Asset/model/character/face/real/<id>/#Win/face.fpk`) and where it comes from (facepack `.cpk` or Sider `livecpk` folder); otherwise the game draws the generic face from his `PlayerAppearance.bin` record. Players listed in `modules\fl26world.txt` (`newfaces` / `faceapp`, FL26 regen pack) are shown as such.
+  - *Tattoos*: FL 2027 has no tattoo field in `Player.bin` / `PlayerAppearance.bin`; tattoos are the `arm_bsm.ftex` (arms) and `thigh_bsm.ftex` (legs) textures in the player's real-face folder (691 and 67 players in FL 2027's facepacks).
+  - Whether the player has a `PlayerAppearance.bin` record, the files of his face folder, and thumbnails of the face and tattoo textures.
+- OTPE: not affected (MEGA only, no shared core module changed).
+
 ## 0.2.24 (2026-12-10)
 - **Add league now makes the game really use the clubs** (what FL Mod Studio does with `cupall=1`): FL 2027 fills the national cup of a region with the region's league of LOWEST regulation id plus the league linked below it. Primera B (reg 11) is lower than Primera (reg 67), so after adding it to Copa Chile the game showed only the 16 Primera B clubs even though all 32 were in `CompetitionEntry`. After *Add league...* the editor offers to write a managed line in `SiderAddons\modules\fl26chain.lua` (`CUPS = { {cup_reg, upper_reg, lower_reg, true, size} }`, with backup) so `fl26chain.dll` fills the cup with both leagues. Needs the FL26 pack (Tools menu) and a NEW Master League. Tested in game: Copa Chile shows both leagues.
 - New shared `core/chaincups.py` (identical in OTPE 0.0.22) and `PesDatabase.comp_reg_id()`.
