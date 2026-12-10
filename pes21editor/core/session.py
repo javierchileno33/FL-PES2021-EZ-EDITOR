@@ -399,14 +399,3 @@ class EditorSession:
         self.modified_squads.clear()
         self.modified_tactics.clear()
         return saved
-
-    def reset_edit_file(self) -> str | None:
-        """Back up and remove EDIT00000000 so Football Life regenerates it with new leagues/competitions."""
-        ef_path = self.profile.edit_file
-        if not ef_path or not os.path.isfile(ef_path):
-            return None
-        bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
-        bak = backup.make_backup(ef_path, bdir)
-        os.remove(ef_path)
-        self.edit_file = None
-        return bak

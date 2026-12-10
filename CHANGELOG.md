@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.22 (2026-12-10)
+- **Removed "Reset EDIT00000000"** (Tools menu and the prompt after saving league/cup changes). Deleting `EDIT00000000` also deletes every team's Game Plan, and without it FL 2027 fields `PlayerAssignment.bin` `order` 0..10 as the Starting XI. That table comes sorted by position in the game data (GK, GK, GK, CB, CB, ...), so every team, Barcelona and Real Madrid included, started with 3 keepers and 8 defenders.
+- **Tools > Fix starting XIs of all teams (best XI per formation)...** (`PesDatabase.fix_starting_elevens()`): puts each team's strongest XI for its own formation (`TacticsFormation.bin`, variant 0) in `order` 0..10, slot by slot, preferring natural positions, then A/B ratings, then overall; the rest of the squad keeps its order. Only the `order` bits change. Asks first when `EDIT00000000` is loaded, because its Game Plans already hold the lineups.
+- Synced with FL: OTPE 0.0.20 (same `pesdb.py`, doc 10).
+
 ## 0.2.21 (2026-12-10)
 - **Tools > Install FL26 pack modules (all fl26\*.lua / .dll)...**: bundles the 42 files of the FL26 / Mod Studio pack (`fl26chain`, `fl26clubs`, `fl26comptab`, `fl26confgroups`, `fl26swiss`, `fl26regen`... plus their `.dll` and `fl26regen_faces.bin`) and copies the ones missing into `SiderAddons\modules`, registering them in `sider.ini` in the pack's own load order. It never overwrites a file, never removes or reorders a line already in `sider.ini`, keeps `flflags.lua` last among the fl26 modules, and skips `fl26regs600` / `fl26slots250` when the larger `fl26regs2000` / `fl26slots465` are registered. The pack files carry no licence text (see `resources/sider_pack/NOTICE.txt`).
 - If an antivirus deletes the `.dll` files after installing, add `SiderAddons` to its exclusions and run the command again.

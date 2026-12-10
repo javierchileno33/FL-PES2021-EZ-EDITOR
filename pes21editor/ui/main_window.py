@@ -117,9 +117,9 @@ class MainWindow(QMainWindow):
         act_settings.triggered.connect(self._open_settings)
         m_tools.addAction(act_settings)
 
-        act_reset_edit = QAction("Reset EDIT00000000 (backup & regenerate in-game)...", self)
-        act_reset_edit.triggered.connect(self._reset_edit_file)
-        m_tools.addAction(act_reset_edit)
+        act_fix_xi = QAction("Fix starting XIs of all teams (best XI per formation)...", self)
+        act_fix_xi.triggered.connect(self._fix_starting_elevens)
+        m_tools.addAction(act_fix_xi)
 
         act_fix_kits = QAction("Fix kits of new clubs (UniformParameter.bin)...", self)
         act_fix_kits.triggered.connect(self._fix_new_club_kits)
@@ -247,51 +247,29 @@ class MainWindow(QMainWindow):
             self.cups_tab.refresh()
             self._update_title_and_status()
 
-    def _maybe_prompt_reset_edit(self, written_tables: list[str]) -> None:
-        if not any(
-            os.path.basename(p) in ("Competition.bin", "CompetitionRegulation.bin", "CompetitionEntry.bin")
-            for p in written_tables
-        ):
-            return
-        ef_path = self.session.profile.edit_file
-        if not ef_path or not os.path.isfile(ef_path):
-            return
-        ans = QMessageBox.question(
-            self,
-            "Reset EDIT00000000?",
-            "You modified league/competition structure (Competition*.bin).\n\n"
-            "Football Life 2027 caches leagues inside EDIT00000000 and may hide new leagues "
-            "until EDIT00000000 is regenerated in-game.\n\n"
-            "Back up and remove EDIT00000000 now so the game regenerates it on next launch?",
-        )
-        if ans == QMessageBox.StandardButton.Yes:
-            bak = self.session.reset_edit_file()
-            self._build_menus()
-            self._update_title_and_status()
-            QMessageBox.information(
-                self,
-                "EDIT00000000 reset",
-                f"EDIT00000000 was backed up to:\n{bak}\n\n"
-                "Launch the game via FL 2027 start.exe (with Sider) and enter Edit Mode to regenerate it.",
-            )
+    def _fix_starting_elevens(self) -> None:
+        """Without EDIT00000000 FL 2027 fields PlayerAssignment order 0..10 as the Starting XI.
 
-    def _reset_edit_file(self) -> None:
-        ef_path = self.session.profile.edit_file
-        if not ef_path or not os.path.isfile(ef_path):
-            QMessageBox.information(self, "Reset EDIT00000000", "No EDIT00000000 file currently exists.")
-            return
-        ans = QMessageBox.question(
-            self,
-            "Reset EDIT00000000",
-            f"Back up and remove:\n{ef_path}\n\n"
-            "The game will regenerate a fresh EDIT00000000 from your Sider livecpk database on next launch.",
-        )
-        if ans != QMessageBox.StandardButton.Yes:
-            return
-        bak = self.session.reset_edit_file()
-        self._build_menus()
+        The vanilla table is sorted by position (GK, GK, GK, CB, ...), so teams start with
+        keepers and defenders. Put each team's best XI for its formation first.
+        """
+        db = self.session.db
+        if self.session.edit_file is not None:
+            ans = QMessageBox.question(
+                self,
+                "Fix starting XIs",
+                "EDIT00000000 is loaded: its Game Plans already hold the lineups, and changing the "
+                "PlayerAssignment order can mix them up.\n\nFix the PlayerAssignment order anyway?",
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        n = db.fix_starting_elevens()
         self._update_title_and_status()
-        QMessageBox.information(self, "Reset EDIT00000000", f"Backed up to:\n{bak}")
+        QMessageBox.information(
+            self,
+            "Fix starting XIs",
+            f"{n} teams now list their best XI for their formation first.\n\nSave to write PlayerAssignment.bin.",
+        )
 
     def _fix_new_club_kits(self) -> None:
         """Register every club with Kitserver kits that UniformParameter.bin does not know (same as FL: OTPE)."""
@@ -389,7 +367,6 @@ class MainWindow(QMainWindow):
                 "Save",
                 "Saved to Sider livecpk:\n" + "\n".join(written),
             )
-            self._maybe_prompt_reset_edit(written)
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
 
@@ -434,7 +411,6 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Save", "No pending changes to save.")
             else:
                 QMessageBox.information(self, "Save", "Saved:\n" + "\n".join(lines))
-                self._maybe_prompt_reset_edit(written)
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
 
