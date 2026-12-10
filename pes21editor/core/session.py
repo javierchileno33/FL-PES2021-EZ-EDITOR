@@ -5,7 +5,7 @@ import shutil
 import sys
 
 from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
-from . import backup, leagueflags
+from . import backup, leagueflags, menuorder
 from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
@@ -226,6 +226,10 @@ class EditorSession:
             leagueflags.load_overrides(self.db, profile.sider_dir)
         except Exception:
             pass
+        try:
+            menuorder.load(self.db, profile.sider_dir)
+        except Exception:
+            pass
 
         self.kits = KitsManager(
             self.game_files,
@@ -353,6 +357,12 @@ class EditorSession:
                     flags = leagueflags.install(self.db, self.profile.sider_dir, backup_root=bdir)
                     if flags and written:
                         written.append(flags)
+                except Exception:
+                    pass
+                try:
+                    mo = menuorder.install(self.db, self.profile.sider_dir, backup_root=bdir)
+                    if mo and written:
+                        written.append(mo)
                 except Exception:
                     pass
             # Auto-install FL 2027 Sider Lua capacity modules if custom leagues/teams are present

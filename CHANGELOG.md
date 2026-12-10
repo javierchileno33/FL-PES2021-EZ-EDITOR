@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.29 (2026-12-10)
+- **Real control of the league order in the game's Kick Off / Edit team list**. 0.2.26/0.2.27 reordered rows of `Competition.bin`, which does NOT change that menu (tested by Javier). The menu sorts by the league's internal *slot* in a fixed list of 89 slots inside the exe; slots not on it go to the very end (that is why Primera B sits after MLS). League panel: new **Place after...** / **Default position**. On save the editor writes `SiderAddons\modules\flmenuorder.lua` (with backup, registered in `sider.ini`), which rebuilds that list in memory (same patch `fl26comptab.lua` does for a world file, without needing `fl26world.txt`). Needs the FL26 pack; restart game + Sider. *Default position* / deleting the module goes back to the game's order. **Not verified in game yet**; look for `flmenuorder:` lines in `sider.log`.
+- The row-move buttons of 0.2.26 are gone and lists are A-Z again (the in-game order cannot be computed from the data files).
+
 ## 0.2.28 (2026-12-10)
 - **Fewer teams in "Other / Unassigned"**: national teams (Spain, England... they only sit in EURO / World Cup / Copa America / Asian Cup / Africa Cup, not in a confederation group) and clubs that only play continental cups now show under that competition ("EURO (no league)", ...). "Other / Unassigned" keeps only teams with no competition at all.
 

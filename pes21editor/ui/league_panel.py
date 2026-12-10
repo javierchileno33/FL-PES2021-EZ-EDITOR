@@ -157,18 +157,17 @@ class LeaguePanel(QWidget):
         s_lay.addWidget(self.lbl_comp_info)
 
         pos_row = QHBoxLayout()
-        self.lbl_pos = QLabel("Menu position: —")
+        self.lbl_pos = QLabel("Kick Off list position: default")
         self.lbl_pos.setStyleSheet("color: #005a9e;")
-        self.btn_pos_up = QPushButton("League up")
-        self.btn_pos_up.clicked.connect(lambda: self._move_comp(-1))
-        self.btn_pos_down = QPushButton("League down")
-        self.btn_pos_down.clicked.connect(lambda: self._move_comp(1))
-        self.btn_pos_after = QPushButton("Place below...")
-        self.btn_pos_after.clicked.connect(self._place_below)
+        self.lbl_pos.setWordWrap(True)
+        self.btn_pos_after = QPushButton("Place after...")
+        self.btn_pos_after.setToolTip("Put this league right after another one in the Kick Off / Edit team league list")
+        self.btn_pos_after.clicked.connect(self._place_after)
+        self.btn_pos_reset = QPushButton("Default position")
+        self.btn_pos_reset.clicked.connect(self._reset_place)
         pos_row.addWidget(self.lbl_pos, 1)
-        pos_row.addWidget(self.btn_pos_up)
-        pos_row.addWidget(self.btn_pos_down)
         pos_row.addWidget(self.btn_pos_after)
+        pos_row.addWidget(self.btn_pos_reset)
         s_lay.addLayout(pos_row)
 
         pr_row = QHBoxLayout()
@@ -259,7 +258,7 @@ class LeaguePanel(QWidget):
             c for c in self.session.db.competitions.values()
             if (c.is_league or c.is_national_group) and self.session.db.comp_teams.get(c.id)
         ]
-        comps.sort(key=lambda c: (0 if c.is_league else 1, self.session.db.comp_rank(c.id)))
+        comps.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
         for c in comps:
             self.cmb_comp.addItem(f"{c.display_name(lang)}  (ID {c.id})", c.id)
         self._updating = False
@@ -598,36 +597,42 @@ class LeaguePanel(QWidget):
             self.open_selection_requested.emit(self._current_cid)
 
     def _update_pos_label(self) -> None:
-        cid = self._current_cid
-        leagues = [c for c in self.session.db.competition_order() if self.session.db.competitions[c].is_league]
-        if cid in leagues:
-            self.lbl_pos.setText(f"Menu position: league {leagues.index(cid) + 1} of {len(leagues)} (Competition.bin order)")
+        db = self.session.db
+        after = getattr(db, "menu_order", {}).get(self._current_cid)
+        comp = db.competitions.get(after) if after is not None else None
+        lang = get_language()
+        if comp is not None:
+            self.lbl_pos.setText(f"Kick Off list position: right after {comp.display_name(lang)} (saved on Save, needs fl26 pack)")
         else:
-            self.lbl_pos.setText("Menu position: —")
+            self.lbl_pos.setText("Kick Off list position: the game's default")
+        self.btn_pos_reset.setEnabled(comp is not None)
 
-    def _move_comp(self, delta: int) -> None:
-        if self._current_cid is None:
-            return
-        if self.session.db.move_competition(self._current_cid, delta=delta):
-            self.refresh()
-            self.league_changed.emit()
-
-    def _place_below(self) -> None:
+    def _place_after(self) -> None:
         if self._current_cid is None:
             return
         db = self.session.db
         lang = get_language()
         items = [
-            (cid, f"{db.competitions[cid].display_name(lang)}  (ID {cid})")
-            for cid in db.competition_order()
-            if db.competitions[cid].is_league and cid != self._current_cid
+            (c.id, f"{c.display_name(lang)}  (ID {c.id})")
+            for c in sorted(db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            if c.is_league and c.id != self._current_cid
         ]
         cur = db.competitions[self._current_cid].display_name(lang)
-        dlg = _ClubPickDialog("Place league below", f"Put '{cur}' right below which league? (list order)", items, self)
+        dlg = _ClubPickDialog("Place league after", f"Put '{cur}' right after which league in the game's list?", items, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
-            if db.move_competition(self._current_cid, after_id=dlg.selected_id):
-                self.refresh()
-                self.league_changed.emit()
+            if not hasattr(db, "menu_order"):
+                db.menu_order = {}
+            db.menu_order[self._current_cid] = int(dlg.selected_id)
+            db.dirty_tables.add("Competition")
+            self._update_pos_label()
+            self.league_changed.emit()
+
+    def _reset_place(self) -> None:
+        db = self.session.db
+        if getattr(db, "menu_order", {}).pop(self._current_cid, None) is not None:
+            db.dirty_tables.add("Competition")
+            self._update_pos_label()
+            self.league_changed.emit()
 
     def _link_d2_below(self) -> None:
         if self._current_cid is None:
@@ -635,7 +640,7 @@ class LeaguePanel(QWidget):
         lang = get_language()
         items = [
             (c.id, f"{c.display_name(lang)}  (ID {c.id}, {len(self.session.db.comp_teams.get(c.id, []))} teams)")
-            for c in sorted(self.session.db.competitions.values(), key=lambda c: self.session.db.comp_rank(c.id))
+            for c in sorted(self.session.db.competitions.values(), key=lambda c: c.display_name(lang).lower())
             if c.is_league and c.id != self._current_cid
         ]
         cur_name = self.session.db.competitions[self._current_cid].display_name(lang)
