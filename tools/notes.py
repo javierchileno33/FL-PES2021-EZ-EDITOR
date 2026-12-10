@@ -8,13 +8,15 @@ out, on = [], False
 with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as f:
     for line in f:
         if line.startswith("## "):
+            if on:
+                break
             on = line[3:].strip().startswith(ver)
             continue
         if on:
             out.append(line.rstrip("\n"))
-text = "\n".join(out).strip() or "FL 2027 / PES 2021 Mega Editor " + ver
+text = "\n".join(out).strip() or "EZ EDITOR " + ver
 text += (
-    "\n\n**Download** `PES2021.Editor.AIo.%s.exe` below and double-click it (no install needed). "
+    "\n\n**Download** `EZ.EDITOR.%s.exe` below and double-click it (no install needed). "
     "Windows may warn that the program is not signed: More info > Run anyway." % ver
 )
 sys.stdout.reconfigure(encoding="utf-8")

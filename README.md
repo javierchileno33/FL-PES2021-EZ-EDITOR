@@ -1,9 +1,9 @@
-# FL/PES 2021 MEGAEDITOR
+# EZ EDITOR
 
 All-in-One editor for **SP Football Life 2027**, **SP Football Life 2026**, and **eFootball PES 2021**, inspired by **PES Editor AIo (PES 6)** and built on the technical foundations of **FL Mod Studio** ([Matozanato/FootballLife-new-leagues](https://github.com/Matozanato/FootballLife-new-leagues)) and **blue41 PES2021 Mod Studio** ([LimaDiogenes/blue41_PES2021_MOD_STUDIO](https://github.com/LimaDiogenes/blue41_PES2021_MOD_STUDIO)).
 
 ## Download
-Download the ready-to-run Windows executable (`FL-PES.2021.MEGAEDITOR.<ver>.exe`) from **[Releases](https://github.com/javierchileno33/Footbal-Life-and-PES-2021--MEGA-EDITOR/releases/latest)** (portable, no installation required).
+Download the ready-to-run Windows executable (`EZ.EDITOR.<ver>.exe`) from **[Releases](https://github.com/javierchileno33/Footbal-Life-and-PES-2021--MEGA-EDITOR/releases/latest)** (portable, no installation required).
 
 ## Features (v0.2.0 — PES-13-EDITOR Port for SP Football Life 2027 & PES 2021)
 - **Identical workflow & classic light UI to [PES-GANG/PES-13-EDITOR](https://github.com/PES-GANG/PES-13-EDITOR)**: 3 tabs (**Teams**, **Transfers**, **Cups**), `File / Tools / Help` menus, and `1320×760` layout.
@@ -28,7 +28,7 @@ python tests/selftest.py
 
 ## Build Executable (`.exe`)
 ```powershell
-python -m PyInstaller --noconfirm --onefile --windowed --name "FL-PES.2021.MEGAEDITOR.0.2.1" run_editor.py
+python -m PyInstaller --noconfirm --onefile --windowed --name "EZ.EDITOR.0.2.1" run_editor.py
 ```
 
 ## Shared core with the sibling tool
