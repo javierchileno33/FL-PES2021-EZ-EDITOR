@@ -374,3 +374,103 @@ def undo_last_import(session) -> int:
     except Exception:  # noqa: BLE001
         pass
     return len(entries)
+
+
+# ------------------------------------------------------------------------------ league
+LOGO_DIR = "common/render/symbol/emblemLc/"
+
+
+def export_league_pack(session, comp_id: int, dst_path: str) -> dict:
+    """Every club of league ``comp_id`` (in slot order) plus the competition itself."""
+    import base64
+
+    db = session.db
+    comp = db.competitions[comp_id]
+    tids = list(db.comp_teams.get(comp_id, []))
+    reg = db._find_league_reg(comp_id)
+
+    def extra(zf: zipfile.ZipFile) -> None:
+        info = {
+            "comp_id": comp_id,
+            "name": comp.name,
+            "name_es": comp.name_es,
+            "name_en": comp.name_en,
+            "code": comp.code,
+            "conf": comp.conf,
+            "area": comp.area,
+            "competition_b64": base64.b64encode(comp.raw).decode("ascii"),
+            "regulation_b64": base64.b64encode(bytes(reg)).decode("ascii") if reg is not None else None,
+        }
+        zf.writestr("league/league.json", json.dumps(info, indent=2, ensure_ascii=False))
+        prefix = f"emb_{comp_id:04d}_"
+        for inner in sorted(session.game_files.names(LOGO_DIR)):
+            fn = inner.rsplit("/", 1)[-1]
+            if fn.startswith(prefix) and fn.lower().endswith(".png"):
+                data = session.game_files.read(inner)
+                if data:
+                    zf.writestr(f"league/logo/{fn}", data)
+
+    return export_pack(session, tids, dst_path, kind="league",
+                       extra={"league": {"comp_id": comp_id, "name": comp.name}}, extra_writer=extra)
+
+
+def import_league_pack(session, path: str, template_tid: int | None = None) -> dict:
+    """Create the league of a pack and fill it.  A club whose id AND name already exist here is
+    updated in place; any other club is created as a new team with its own new players."""
+    import base64
+    import struct as _st
+
+    m = read_manifest(path)
+    if m.get("kind") != "league":
+        raise ValueError("This pack is not a league pack")
+    db = session.db
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    j = _Journal(os.path.join(_pack_dir(session), f"pack-{stamp}"))
+    out_root = session.output_livecpk_dir
+    reports = []
+    try:
+        with zipfile.ZipFile(path) as zf:
+            info = json.loads(zf.read("league/league.json"))
+            tpl = template_tid if template_tid in db.teams else next(iter(db.teams))
+            comp = db.create_new_league(
+                name=info["name"], code=info["code"], conf=int(info["conf"]), team_ids=[], area=int(info["area"]),
+            )
+            comp.name_es, comp.name_en = info.get("name_es") or info["name"], info.get("name_en") or info["name"]
+            reg_b64 = info.get("regulation_b64")
+            reg = db._find_league_reg(comp.id)
+            if reg_b64 and reg is not None:
+                src = bytearray(base64.b64decode(reg_b64))
+                if len(src) == len(reg):
+                    keep = {k: bytes(reg[k:k + 2]) for k in (0, 2, 4, 8, 0x910)}
+                    reg[:] = src
+                    for k, v in keep.items():
+                        reg[k:k + len(v)] = v
+                    reg[9] = 4
+            for n in zf.namelist():
+                if n.startswith("league/logo/") and n.endswith(".png"):
+                    suffix = n.rsplit("/", 1)[-1].split("_", 2)[2]
+                    j.put(os.path.join(out_root, *LOGO_DIR.split("/"), f"emb_{comp.id:04d}_{suffix}"), zf.read(n))
+            session.game_files.invalidate_comp_logo(comp.id)
+
+            for n, entry in enumerate(m["teams"]):
+                base = f"teams/{n}"
+                payload = json.loads(zf.read(f"{base}/team.json"))
+                tid = int(entry["tid"])
+                existing = db.teams.get(tid)
+                created = False
+                if existing is not None and existing.name == payload.get("name"):
+                    db.add_team_to_comp(tid, comp.id, remove_from_other_league=True)
+                else:
+                    nt = db.create_new_team(tpl, payload.get("name") or f"Club {n}",
+                                            (payload.get("short_name") or "CLB")[:3], None, share_squad=False)
+                    tid = nt.id
+                    for pd in payload.get("players", []):
+                        rec = db.create_player_from_raw(base64.b64decode(pd["raw_b64"]))
+                        db.add_player_to_team(rec.id, tid, int(pd.get("shirt_num") or 0))
+                    db.add_team_to_comp(tid, comp.id, remove_from_other_league=False)
+                    created = True
+                rep = import_team_from_pack(session, zf, base, tid, j)
+                reports.append({"target": tid, "name": payload.get("name"), "created": created, **rep})
+    finally:
+        j.save()
+    return {"folder": j.folder, "comp_id": comp.id, "teams": reports}

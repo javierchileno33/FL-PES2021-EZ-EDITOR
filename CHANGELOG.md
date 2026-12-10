@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1 (2026-12-10, branch feat/fl27league, not released)
+- **Full league pack**: League panel > *Export FULL league pack* writes every club (crest, kits, faces, tattoos) plus the competition (name, rules record, logo, flag area) into one `.fl27pack`; *Import FULL league pack* creates the league on another installation. A club whose id and name already exist there is updated in place; any other is created as a new team with its own **new players** (new `PesDatabase.create_player_from_raw`, `create_new_team(share_squad=False)`). Same undo journal as the club pack. **Untested in game.**
+
 ## 0.3.0 (2026-12-10)
 - **Tools > Add ALL modules...**: one command that installs the New Leagues Engine, the 42 FL26 pack modules, `flflags.lua`, `flmenuorder.lua`, the livecpk root in `sider.ini` and the UniformParameter entries of Kitserver clubs (each step reported; backups first; nothing overwritten or reordered).
 - **Full club pack `.fl27pack`** (Teams tab: *Export FULL pack...*, *Import FULL pack...*, *Undo last pack import*). One zip carries the club's data, squad, crests (`e_<id>_*.png`), kits (UniformParameter definitions + kit textures + Kitserver folder) and, per player, his real-face folder (`face.fpk`, tattoos `arm_bsm`/`thigh_bsm`) and PlayerAppearance record. Players are matched by squad position, so it imports onto a club whose players have other ids. Every file overwritten is journalled under the backups folder (`pack-<stamp>`) and *Undo* restores it; EDIT00000000 is never touched. Database part is applied in memory (File > Save writes it). Core: `core/teampack.py`. Not yet verified in game on a clean install; league pack and chants/minifaces come next.

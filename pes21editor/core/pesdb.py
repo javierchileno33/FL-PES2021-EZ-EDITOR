@@ -1299,7 +1299,8 @@ class PesDatabase:
         self.rebuild_indexes()
         return True
 
-    def create_new_team(self, source_tid: int, name: str, short_name: str, target_comp_id: int | None = None) -> TeamRecord:
+    def create_new_team(self, source_tid: int, name: str, short_name: str, target_comp_id: int | None = None,
+                        share_squad: bool = True) -> TeamRecord:
         """Clone `source_tid` (Team, squad assignments, Tactics, TacticsFormation) into a brand-new Team ID."""
         src = self.teams.get(source_tid)
         if src is None:
@@ -1317,7 +1318,7 @@ class PesDatabase:
 
         # Clone squad assignments (shares players with source team, just like PES-13-EDITOR)
         next_row = max((a.row_id for a in self.assignments), default=0) + 1
-        for idx, a in enumerate(self.team_squads.get(source_tid, [])):
+        for idx, a in enumerate(self.team_squads.get(source_tid, []) if share_squad else []):
             self.assignments.append(AssignmentRecord(next_row, a.player_id, new_tid, a.pack))
             next_row += 1
         self.dirty_tables.add("PlayerAssignment")
@@ -1346,6 +1347,19 @@ class PesDatabase:
         else:
             self.rebuild_indexes()
         return new_team
+
+    def create_player_from_raw(self, raw: bytes) -> "PlayerRecord":
+        """Add a brand-new player (312-byte Player.bin record) with the next free player id."""
+        if len(raw) != P_REC:
+            raise ValueError(f"Player record must be {P_REC} bytes")
+        new_pid = max(self.players._order, default=0) + 1
+        rec = PlayerRecord.from_bytes(bytes(raw))
+        rec.id = new_pid
+        rec.to_bytes()
+        rec.dirty = True
+        self.players[new_pid] = rec
+        self.dirty_tables.add("Player")
+        return rec
 
     def next_free_comp_id(self) -> int:
         """Allocate a free competition ID (prefers 150..254 for 1-byte compatibility, then max+1)."""

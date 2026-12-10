@@ -214,6 +214,17 @@ class LeaguePanel(QWidget):
         top.addWidget(grp_logo)
         root.addLayout(top)
 
+        pack_row = QHBoxLayout()
+        self.btn_exp_lpack = QPushButton("Export FULL league pack (.fl27pack)...")
+        self.btn_exp_lpack.setToolTip("Every club with crest, kits, faces, tattoos + the competition, for another installation")
+        self.btn_exp_lpack.clicked.connect(self._export_league_pack)
+        self.btn_imp_lpack = QPushButton("Import FULL league pack (creates the league)...")
+        self.btn_imp_lpack.clicked.connect(self._import_league_pack)
+        pack_row.addWidget(self.btn_exp_lpack)
+        pack_row.addWidget(self.btn_imp_lpack)
+        pack_row.addStretch()
+        root.addLayout(pack_row)
+
         # Bottom: League structure
         grp_struct = QGroupBox("League structure (CompetitionEntry.bin)")
         st_lay = QVBoxLayout(grp_struct)
@@ -489,6 +500,64 @@ class LeaguePanel(QWidget):
                 self._current_cid = int(self.cmb_comp.currentData())
             self._refresh_current()
             self.league_changed.emit()
+
+    def _export_league_pack(self) -> None:
+        if self._current_cid is None:
+            return
+        from ..core import teampack
+
+        comp = self.session.db.competitions[self._current_cid]
+        safe = "".join(c if c.isalnum() or c in " _-" else "_" for c in comp.name).strip() or str(comp.id)
+        dst, _ = QFileDialog.getSaveFileName(
+            self, "Export league pack", f"{safe}.fl27pack", "FL27 Pack (*.fl27pack)"
+        )
+        if not dst:
+            return
+        try:
+            m = teampack.export_league_pack(self.session, self._current_cid, dst)
+        except Exception as exc:
+            QMessageBox.critical(self, "Export league pack", str(exc))
+            return
+        tot = lambda k: sum(t[k] for t in m["teams"])  # noqa: E731
+        QMessageBox.information(
+            self,
+            "Export league pack",
+            f"Exported {comp.name} ({len(m['teams'])} clubs) to:\n{dst}\n\n"
+            f"Crest files: {tot('crests')}, kit definitions: {tot('kit_defs')}, kit textures: {tot('kit_textures')}\n"
+            f"Players with a real face: {tot('faces')} (tattoo textures: {tot('tattoos')})",
+        )
+
+    def _import_league_pack(self) -> None:
+        from ..core import teampack
+
+        src, _ = QFileDialog.getOpenFileName(self, "Import league pack", "", "FL27 Pack (*.fl27pack)")
+        if not src:
+            return
+        try:
+            m = teampack.read_manifest(src)
+            if m.get("kind") != "league":
+                QMessageBox.information(self, "Import league pack", "This is a single-club pack: import it from the Teams tab.")
+                return
+            if QMessageBox.question(
+                self,
+                "Import league pack",
+                f"Create the league '{m.get('league', {}).get('name', '?')}' with {len(m['teams'])} clubs?\n"
+                "Clubs missing here are created with NEW players (new ids). Files overwritten are backed up "
+                "(Teams tab > Undo last pack import). The database part reaches disk with File > Save.",
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            res = teampack.import_league_pack(self.session, src)
+        except Exception as exc:
+            QMessageBox.critical(self, "Import league pack", str(exc))
+            return
+        self.league_changed.emit()
+        new = sum(1 for t in res["teams"] if t["created"])
+        QMessageBox.information(
+            self,
+            "Import league pack",
+            f"League created (id {res['comp_id']}): {len(res['teams'])} clubs ({new} new, {len(res['teams']) - new} updated).\n"
+            "Use File > Save to write the database.",
+        )
 
     def _export_logo(self) -> None:
         if self._current_cid is None:
