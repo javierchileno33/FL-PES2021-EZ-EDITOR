@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.28 (2026-12-10)
+- **Fewer teams in "Other / Unassigned"**: national teams (Spain, England... they only sit in EURO / World Cup / Copa America / Asian Cup / Africa Cup, not in a confederation group) and clubs that only play continental cups now show under that competition ("EURO (no league)", ...). "Other / Unassigned" keeps only teams with no competition at all.
+
 ## 0.2.27 (2026-12-10)
 - **Leagues are listed in the in-game order** (row order of `Competition.bin`, which *League up / down / Place below...* edit) instead of A-Z: Teams tab list, league selector, Add/remove teams, New team, Add league, Link D2. New `PesDatabase.comp_rank()` (shared core, same in Misc. Editor).
 

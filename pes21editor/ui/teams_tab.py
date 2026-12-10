@@ -376,6 +376,45 @@ class TeamsTab(QWidget):
                 self.lst.addItem(it)
                 self._team_items[t.id] = it
 
+        # Teams without a league / national group but that play another competition (EURO, World Cup,
+        # Copa America, UEFA/AFC/CONMEBOL clubs...): group them under that competition instead of "Other".
+        rest_all = {tid for tid in db.teams if tid not in shown_tids}
+        pri = ("EURO", "COPA_AMERICA", "AFC_ASIA_CUP", "AFRICA_NATIONS_CUP", "FIFA_WORLD_CUP")
+        extra = [
+            c for c in db.competitions.values()
+            if not (c.is_league or c.is_national_group)
+            and (c.code in pri or not (c.code.endswith("_CUP") or "SUPER" in c.code or "MATCH" in c.code
+                                       or c.code.startswith("CUSTOM") or c.code == "WORLD_SELECTION"))
+        ]
+        extra = [c for c in extra if db.comp_teams.get(c.id)]
+        extra.sort(key=lambda c: (pri.index(c.code) if c.code in pri else len(pri), db.comp_rank(c.id)))
+        for comp in extra:
+            tids = [t for t in db.comp_teams.get(comp.id, []) if t in rest_all]
+            if not tids:
+                continue
+            matching = [
+                db.teams[t] for t in tids
+                if not q or q in db.teams[t].name.lower() or q == str(t) or q in comp.display_name(lang).lower()
+            ]
+            rest_all.difference_update(tids)
+            if not matching:
+                continue
+            hdr = QListWidgetItem(f" {comp.display_name(lang)} (no league)  ({len(tids)})")
+            hdr.setFont(header_font)
+            hdr.setBackground(header_bg)
+            hdr.setData(ROLE_KIND, "other")
+            hdr.setData(ROLE_ID, -1)
+            self.lst.addItem(hdr)
+            for t in matching:
+                shown_tids.add(t.id)
+                it = QListWidgetItem(f"    {t.name}   ({t.id})")
+                it.setData(ROLE_KIND, "team")
+                it.setData(ROLE_ID, t.id)
+                if t.id in self._icon_cache:
+                    it.setIcon(self._icon_cache[t.id])
+                self.lst.addItem(it)
+                self._team_items[t.id] = it
+
         # Unassigned teams
         others = [
             t for tid, t in db.teams.items()
