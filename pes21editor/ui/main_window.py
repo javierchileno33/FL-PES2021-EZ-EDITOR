@@ -125,6 +125,10 @@ class MainWindow(QMainWindow):
         act_fix_kits.triggered.connect(self._fix_new_club_kits)
         m_tools.addAction(act_fix_kits)
 
+        act_all = QAction("Add ALL modules (engine + FL26 pack + flags + menu order + kits)...", self)
+        act_all.triggered.connect(self._install_all_modules)
+        m_tools.addAction(act_all)
+
         act_lua_eng = QAction("Install FL 2027 New Leagues Engine (Sider Lua)...", self)
         act_lua_eng.triggered.connect(self._install_fl27_engine)
         m_tools.addAction(act_lua_eng)
@@ -325,6 +329,51 @@ class MainWindow(QMainWindow):
             )
         except Exception as exc:
             QMessageBox.critical(self, "FL26 pack modules", str(exc))
+
+    def _install_all_modules(self) -> None:
+        """One click: every Sider module this editor knows, so a clean install works like the main one."""
+        from ..config import BACKUP_DIR
+        from ..core import kitreg, leagueflags, menuorder
+        from ..core.session import ensure_sider_livecpk_root
+
+        sess = self.session
+        sdir = sess.profile.sider_dir
+        if not sdir or not os.path.isdir(sdir):
+            QMessageBox.warning(self, "Add all modules", "Configure SiderAddons folder first in Tools > Settings.")
+            return
+        ans = QMessageBox.question(
+            self,
+            "Add all modules",
+            f"Install into {sdir}:\n"
+            "1. FL 2027 New Leagues Engine (fl26caps, regs2000, hdr255, slots465)\n"
+            "2. the 42 FL26 pack modules (chain, clubs, comptab, swiss, regen... and their .dll)\n"
+            "3. flflags.lua (league flags) and flmenuorder.lua (league order) for this database\n"
+            "4. the editor's livecpk folder first in sider.ini\n"
+            "5. UniformParameter.bin entries for clubs with Kitserver kits\n\n"
+            "sider.ini is backed up first; existing pack files are never overwritten, and no line is "
+            "removed or reordered. If an antivirus deletes the .dll files, add SiderAddons to its exclusions.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        bdir = os.path.join(BACKUP_DIR, sess.profile.game_id)
+        lines: list[str] = []
+        errors: list[str] = []
+
+        def step(label: str, fn) -> None:
+            try:
+                lines.append(f"OK  {label}: {fn()}")
+            except Exception as exc:  # noqa: BLE001 - report every step, keep going
+                errors.append(f"FAIL {label}: {exc}")
+
+        step("New Leagues Engine", lambda: f"{len(install_fl27_leagues_engine(sdir, backup_root=bdir))} files")
+        step("FL26 pack", lambda: "{} files copied, {} registered".format(*map(len, install_fl27_pack_modules(sdir, backup_root=bdir))))
+        step("livecpk root", lambda: ensure_sider_livecpk_root(sdir, sess.profile.output_livecpk_name, bdir))
+        step("flflags.lua", lambda: leagueflags.install(sess.db, sdir, backup_root=bdir) or "nothing needed")
+        step("flmenuorder.lua", lambda: menuorder.install(sess.db, sdir, backup_root=bdir) or "nothing needed")
+        step("kits", lambda: f"{len(kitreg.repair_all(sess))} clubs registered")
+        msg = "\n".join(lines + errors)
+        self.statusBar().showMessage("Add all modules: " + ("done" if not errors else "finished with errors"))
+        QMessageBox.information(self, "Add all modules", msg + "\n\nRestart the game via Sider.")
 
     def _install_fl27_engine(self) -> None:
         sdir = self.session.profile.sider_dir

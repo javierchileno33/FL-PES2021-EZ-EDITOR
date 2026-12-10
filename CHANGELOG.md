@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (2026-12-10, branch feat/fl27pack, not released)
+- **Tools > Add ALL modules...**: one command that installs the New Leagues Engine, the 42 FL26 pack modules, `flflags.lua`, `flmenuorder.lua`, the livecpk root in `sider.ini` and the UniformParameter entries of Kitserver clubs (each step reported; backups first; nothing overwritten or reordered).
 - **Full club pack `.fl27pack`** (Teams tab: *Export FULL pack...*, *Import FULL pack...*, *Undo last pack import*). One zip carries the club's data, squad, crests (`e_<id>_*.png`), kits (UniformParameter definitions + kit textures + Kitserver folder) and, per player, his real-face folder (`face.fpk`, tattoos `arm_bsm`/`thigh_bsm`) and PlayerAppearance record. Players are matched by squad position, so it imports onto a club whose players have other ids. Every file overwritten is journalled under the backups folder (`pack-<stamp>`) and *Undo* restores it; EDIT00000000 is never touched. Database part is applied in memory (File > Save writes it). Core: `core/teampack.py`. Not yet verified in game on a clean install; league pack and chants/minifaces come next.
 
 ## 0.2.29 (2026-12-10)
