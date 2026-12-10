@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import BACKUP_DIR
-from ..core import ftex, team_io
+from ..core import ftex, leagueflags, team_io
 from ..core.pesdb import COMP_AREAS
 from ..core.session import EditorSession
 from ..i18n import get_language
@@ -130,7 +130,27 @@ class LeaguePanel(QWidget):
         for area_id, area_label in COMP_AREAS:
             self.cmb_area.addItem(f"{area_label} (area {area_id})", area_id)
         row_flag.addWidget(self.cmb_area, 1)
+        self.cmb_area.currentIndexChanged.connect(self._on_area_changed)
         s_lay.addLayout(row_flag)
+
+        # Flag next to the league in Select Team: not read from Competition.bin for new leagues,
+        # installed through the Sider module flflags.lua on save (core/leagueflags.py).
+        row_sel_flag = QHBoxLayout()
+        row_sel_flag.addWidget(QLabel("Flag in Select Team:"))
+        self.lbl_flag = QLabel()
+        self.lbl_flag.setFixedSize(36, 24)
+        self.lbl_flag.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row_sel_flag.addWidget(self.lbl_flag)
+        self.cmb_flag = QComboBox()
+        self.cmb_flag.setMinimumWidth(200)
+        self.cmb_flag.currentIndexChanged.connect(self._on_flag_changed)
+        row_sel_flag.addWidget(self.cmb_flag, 1)
+        s_lay.addLayout(row_sel_flag)
+        self.lbl_flag_info = QLabel(" ")
+        self.lbl_flag_info.setWordWrap(True)
+        self.lbl_flag_info.setStyleSheet("color: #555555; font-size: 10px;")
+        s_lay.addWidget(self.lbl_flag_info)
+        self._fill_flag_combo()
 
         self.lbl_comp_info = QLabel(" ")
         self.lbl_comp_info.setStyleSheet("color: #444444;")
@@ -265,9 +285,15 @@ class LeaguePanel(QWidget):
 
         lang = get_language()
         self.ed_name.setText(comp.display_name(lang))
+        was = self._updating
+        self._updating = True
         aidx = self.cmb_area.findData(comp.area)
-        if aidx >= 0:
-            self.cmb_area.setCurrentIndex(aidx)
+        if aidx < 0:
+            self.cmb_area.addItem(f"Area {comp.area}", comp.area)
+            aidx = self.cmb_area.count() - 1
+        self.cmb_area.setCurrentIndex(aidx)
+        self._updating = was
+        self._refresh_flag()
         tids = self.session.db.comp_teams.get(cid, [])
         self.lbl_comp_info.setText(f"ID: {cid}   |   Code: {comp.code}   |   Teams: {len(tids)}")
         self.lbl_struct_info.setText(f"{len(tids)} teams in {comp.display_name(lang)} (use Move up/down or Sort A-Z)")
@@ -312,6 +338,95 @@ class LeaguePanel(QWidget):
             self.lst_teams.addItem(it)
         if 0 <= prev_row < self.lst_teams.count():
             self.lst_teams.setCurrentRow(prev_row)
+
+    # --- Select Team flag ---
+
+    def _fill_flag_combo(self) -> None:
+        was = self._updating
+        self._updating = True
+        self.cmb_flag.clear()
+        self.cmb_flag.addItem("Automatic (league country)", -1)
+        self.cmb_flag.addItem("No flag", leagueflags.NO_FLAG)
+        db = self.session.db
+        items = [(leagueflags.country_label(db, c) or f"Country {c}", c) for c in db.countries]
+        for name, c in sorted(items, key=lambda x: x[0].lower()):
+            self.cmb_flag.addItem(f"{name} ({c})", c)
+        self._updating = was
+
+    def _flag_pixmap(self, country: int | None):
+        if country is None or country == leagueflags.NO_FLAG:
+            return None
+        raw = self.session.game_files.read_flag(country)
+        if not raw:
+            return None
+        try:
+            img = ftex.load_any_image(raw)
+            return pil_to_qpixmap(img).scaled(
+                34, 22, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+        except Exception:
+            return None
+
+    def _refresh_flag(self) -> None:
+        cid = self._current_cid
+        db = self.session.db
+        if cid is None or cid not in db.competitions:
+            return
+        was = self._updating
+        self._updating = True
+        hooked = leagueflags.needs_hook(db, cid)
+        manual = db.league_flags.get(cid)
+        idx = self.cmb_flag.findData(manual if manual is not None else -1)
+        self.cmb_flag.setCurrentIndex(max(0, idx))
+        self.cmb_flag.setEnabled(hooked)
+        self._updating = was
+
+        country, how = leagueflags.flag_country(db, cid)
+        pm = self._flag_pixmap(country)
+        self.lbl_flag.clear()
+        if pm is not None:
+            self.lbl_flag.setPixmap(pm)
+        else:
+            self.lbl_flag.setText("-")
+        if not hooked:
+            rid = leagueflags.league_reg_id(db, cid)
+            self.lbl_flag_info.setText(
+                "Original league: the game draws its flag itself."
+                if rid is not None else "This competition is not a league."
+            )
+        elif country is None:
+            self.lbl_flag_info.setText(
+                "No flag: pick a country here (or a country in the box above), then File > Save."
+            )
+        else:
+            self.lbl_flag_info.setText(
+                f"{leagueflags.country_label(db, country) or 'Country'} (flag_{country:03d}) - installed with "
+                f"SiderAddons\\modules\\{leagueflags.MODULE_NAME} on File > Save."
+            )
+
+    def _on_area_changed(self) -> None:
+        if self._updating or self._current_cid is None:
+            return
+        area_val = self.cmb_area.currentData()
+        comp = self.session.db.competitions.get(self._current_cid)
+        if area_val is None or comp is None or comp.area == int(area_val):
+            return
+        self.session.db.set_competition_area(self._current_cid, int(area_val))
+        self._refresh_flag()
+        self.league_changed.emit()
+
+    def _on_flag_changed(self) -> None:
+        if self._updating or self._current_cid is None:
+            return
+        val = self.cmb_flag.currentData()
+        db = self.session.db
+        if val is None or int(val) < 0:
+            db.league_flags.pop(self._current_cid, None)
+        else:
+            db.league_flags[self._current_cid] = int(val)
+        db.dirty_tables.add("Competition")
+        self._refresh_flag()
+        self.league_changed.emit()
 
     def _apply_name(self) -> None:
         if self._current_cid is None:

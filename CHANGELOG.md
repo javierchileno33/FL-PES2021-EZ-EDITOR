@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.15 (2026-12-10)
+- **Flag next to new leagues in Select Team** (new shared module `core/leagueflags.py`): the game does not read that flag from `Competition.bin` (`area`); `FL_2027.exe` answers it from a hard-coded list of 23 `{slot -> country}` pairs, so leagues on the free native `reg_id`s (`11, 60, 61, ...`, e.g. Primera B de Chile) never had one. On save, the tools now write the Sider module `SiderAddons\modules\flflags.lua` (hook by Stagnant09 / Matozanato's `fl26comptab.lua`, MIT) with `{reg_id -> country}` for every new league and register it in `sider.ini`. The country comes from the league's `area` (Chile -> `flag_147`) unless a flag was chosen by hand.
+- **Competition tables no longer shadowed**: when saving, the `Competition*.bin` tables already present in the tool's own livecpk folder are rewritten too, so an old copy there cannot hide the newer one written by the other tool once this folder moves first in `sider.ini` (doc 10).
+- **League panel**: new **Flag in Select Team** box (automatic, no flag, or any country of `Country.bin`, with preview). The **Country / Flag in-game** box now applies as soon as it changes (before it only applied when pressing *Apply* on the name) and shows areas that are not in the list instead of keeping the previous league's value.
+
 ## 0.2.14 (2026-12-09)
 - **OTPE and MEGA EDITOR share their kit registrations**: `UniformParameter.bin` / `UniColor.bin` in `livecpk\FLOTPE` and `livecpk\PES21EditorAIo` are merged and kept identical, so the clubs registered by either tool keep their kits whichever folder is first in `sider.ini`.
 - **Kits of new clubs now work in game (ported from FL: OTPE 0.0.13)**: `Create new team` and `Create new league` register the new club in `UniformParameter.bin` (+ `UniColor.bin`) under `livecpk\PES21EditorAIo`, with the names the engine asks for (`num = tid & 0x23FFF` + tag, e.g. `71582` -> `6046/6046_ACL_1st_realUni.bin`). Before, kit files were copied to `<tid>/<tid>_*` (never read by the game) and Sider's `kits.lua` said *"the team is unlicensed. Disabling kits."*

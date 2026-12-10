@@ -5,7 +5,7 @@ import shutil
 import sys
 
 from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
-from . import backup
+from . import backup, leagueflags
 from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
@@ -140,6 +140,10 @@ class EditorSession:
         self.edit_file: EditFile | None = None
         self.edit_error: str = ""
         self._try_load_edit_overlay()
+        try:
+            leagueflags.load_overrides(self.db, profile.sider_dir)
+        except Exception:
+            pass
 
         self.kits = KitsManager(
             self.game_files,
@@ -252,13 +256,23 @@ class EditorSession:
             raise ValueError("No output livecpk folder configured")
         bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
         pesdb_dir = os.path.join(target_root, "common", "etc", "pesdb")
-        for tbl in self.db.dirty_tables:
+        tables = set(self.db.dirty_tables)
+        if tables and out_root is None:
+            tables |= self.db.stale_comp_tables(target_root)
+        for tbl in tables:
             existing = os.path.join(pesdb_dir, f"{tbl}.bin")
             if os.path.isfile(existing):
                 backup.make_backup(existing, bdir)
-        written = self.db.write_livecpk(target_root)
+        written = self.db.write_livecpk(target_root, tables)
         if register_sider and self.profile.sider_dir and out_root is None:
             ensure_sider_livecpk_root(self.profile.sider_dir, self.profile.output_livecpk_name, bdir)
+            if self.profile.game_id == "fl2027":
+                try:
+                    flags = leagueflags.install(self.db, self.profile.sider_dir, backup_root=bdir)
+                    if flags and written:
+                        written.append(flags)
+                except Exception:
+                    pass
             # Auto-install FL 2027 Sider Lua capacity modules if custom leagues/teams are present
             needs_lua = (
                 self.profile.game_id == "fl2027"
