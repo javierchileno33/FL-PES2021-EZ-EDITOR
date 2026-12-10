@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.17 (2026-12-10)
+- **New clubs no longer disappear after saving with the other tool** (`PesDatabase.stale_tables()`): when saving, every `pesdb` table already present in the tool's own livecpk folder (`Team`, `PlayerAssignment`, `Tactics`, `TacticsFormation` and the `Competition*` tables) is rewritten from what the editor loaded. Before, saving with MEGA put `PES21EditorAIo` first in `sider.ini` while its old `Team.bin` (from before OTPE created clubs 71581-71596) hid OTPE's, and the game showed `(PT)(C)` and blank crests for those clubs. `Player.bin` is not rewritten (it carries the `EDIT00000000` overlay in memory).
+- Synced with FL: OTPE 0.0.16 (doc 10).
+
 ## 0.2.16 (2026-12-10)
 - **Cups tab split into three sub-tabs** so each kind of competition is edited on its own:
   - **Menu cups**: the 9 tournaments played from the main menu (Cup mode): UEFA EURO, UEFA Champions League, UEFA Europa League, Copa Libertadores, AFC Champions League, FIFA World Cup, Copa América, AFC Asian Cup and Custom Cup ("Cup"). The game has no data flag for them (the list is in `FL_2027.exe`), so they are matched by their `Competition.bin` code. *Delete* is hidden here.

@@ -258,7 +258,7 @@ class EditorSession:
         pesdb_dir = os.path.join(target_root, "common", "etc", "pesdb")
         tables = set(self.db.dirty_tables)
         if tables and out_root is None:
-            tables |= self.db.stale_comp_tables(target_root)
+            tables |= self.db.stale_tables(target_root)
         for tbl in tables:
             existing = os.path.join(pesdb_dir, f"{tbl}.bin")
             if os.path.isfile(existing):
