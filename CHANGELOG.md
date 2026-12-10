@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 (2026-12-10, branch feat/fl27league, not released)
+## 0.3.1 (2026-12-10)
 - **League lists follow the game's own order.** The game's Kick Off order lives in the exe, so it cannot be computed from the data files. `flmenuorder.lua` now always runs (even with no positions chosen) and logs the real order it builds as `flmenuorder: ORDER <reg ids>` in `sider.log`; the editor reads the last such line when it opens (`core/menuorder.load_game_order`) and sorts every league list (Teams, selectors, New team/league, Select team) by it, with positions chosen but not yet played applied on top. Leagues the game did not list, and everything when no log exists yet, stay A-Z. **To activate:** save once (or Tools > Add ALL modules) so the module is rewritten, start the game once with Sider, then reopen the editor. Not verified in game.
 - **Full league pack**: League panel > *Export FULL league pack* writes every club (crest, kits, faces, tattoos) plus the competition (name, rules record, logo, flag area) into one `.fl27pack`; *Import FULL league pack* creates the league on another installation. A club whose id and name already exist there is updated in place; any other is created as a new team with its own **new players** (new `PesDatabase.create_player_from_raw`, `create_new_team(share_squad=False)`). Packs also carry each player's miniface (`common/render/symbol/player/<id>.dds`, path inferred from the Regen pack and Misc. Editor). Same undo journal as the club pack. **Untested in game.**
 
