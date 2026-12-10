@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.19 (2026-12-10)
+- **Flag of new leagues in Select Team now actually loads**: `flflags.lua` (0.2.15 / 0.0.15) stopped with *"attempt to call global 'next' (a nil value)"* and Sider left it *NOT activated*, because Sider's Lua sandbox has no `next()` (nor `pcall()`). It now counts with `pairs()` and declares its own `flflags_VirtualAlloc` (no clash with `fl26comptab`). Tested against a Lua environment with only Sider's globals.
+
 ## 0.2.18 (2026-12-10)
 - **Cups > Master League cups: new "Add league..." button**: enters every club of a league into the selected cup in one step (e.g. all 16 clubs of *Primera B de Chile*, ID 150, into *Copa Chile*, ID 56). Clubs already in the cup are skipped, so there are no duplicates, and every club stays in its league. The list shows how many clubs of each league are not in the cup yet.
 - **Knockout cups grow their team count** (`PesDatabase.grow_cup_num_teams()`): a pure knockout cup (`reg_type 3` only, e.g. Copa Chile) keeps its size in `CompetitionRegulation.bin` `+11` (`num_teams`). When clubs are added (by league or one by one) and the cup has more entries than that number, it is raised to match (Copa Chile 16 -> 32), so the new clubs are not left out. It is never lowered, and group-stage cups (UCL, Libertadores...) are left alone.
