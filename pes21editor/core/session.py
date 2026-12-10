@@ -73,6 +73,88 @@ def install_fl27_leagues_engine(sider_dir: str, backup_root: str | None = None) 
     return installed
 
 
+# Load order of the Mod Studio / FL26 pack's modules (taken from a working pack install).
+PACK_LUA_ORDER = (
+    "fl26gameguard.lua", "fl26caps.lua", "fl26match.lua", "fl26appcap.lua", "fl26regs600.lua",
+    "fl26slots250.lua", "fl26slot7.lua", "fl26guards.lua", "fl26regfast.lua", "fl26walk.lua",
+    "fl26compcache.lua", "fl26joindll.lua", "fl26hdr255.lua", "fl26chain.lua", "fl26comptab.lua",
+    "fl26slotnames.lua", "fl26clubs.lua", "fl26regen.lua", "fl26editlist.lua", "fl26edit.lua",
+    "fl26rank.lua", "fl26deeprank.lua", "fl26reg128.lua", "fl26catlist.lua", "fl26squadlist.lua",
+    "fl26confgroups.lua", "fl26swiss.lua", "fl26augseason.lua", "fl26lateguards.lua",
+    "fl26seasonend.lua", "fl26wm.lua",
+)
+# Superseded by our own larger-capacity modules when those are installed.
+_PACK_SUPERSEDED = {"fl26regs600.lua": "fl26regs2000.lua", "fl26slots250.lua": "fl26slots465.lua"}
+
+
+def install_fl27_pack_modules(sider_dir: str, backup_root: str | None = None) -> tuple[list[str], list[str]]:
+    """Copy the bundled FL26 pack modules (`resources/sider_pack`, .lua/.dll/.bin) into
+    `sider_dir\\modules` and register the missing ones in `sider.ini`, in the pack's order.
+
+    Never overwrites a module that is already there, never removes or reorders a line already in
+    sider.ini, and skips `fl26regs600` / `fl26slots250` when `fl26regs2000` / `fl26slots465` are
+    registered (they do the same with a larger capacity). Returns (files copied, modules registered).
+    """
+    if not sider_dir or not os.path.isdir(sider_dir):
+        raise ValueError("Sider folder not configured or does not exist.")
+    src_dir = os.path.join(_resources_dir(), "sider_pack")
+    if not os.path.isdir(src_dir):
+        raise FileNotFoundError(f"Bundled pack modules not found: {src_dir}")
+    mod_dir = os.path.join(sider_dir, "modules")
+    os.makedirs(mod_dir, exist_ok=True)
+    copied: list[str] = []
+    for name in sorted(os.listdir(src_dir)):
+        dst = os.path.join(mod_dir, name)
+        if not os.path.exists(dst):
+            shutil.copy2(os.path.join(src_dir, name), dst)
+            copied.append(name)
+
+    registered: list[str] = []
+    ini_path = os.path.join(sider_dir, "sider.ini")
+    if not os.path.isfile(ini_path):
+        return copied, registered
+    with open(ini_path, encoding="utf-8", errors="replace", newline="") as fh:
+        text = fh.read()
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+
+    def active_modules() -> set[str]:
+        out = set()
+        for ln in lines:
+            t = ln.strip()
+            if t.lower().startswith("lua.module"):
+                out.add(t.split("=", 1)[1].strip().strip('"').replace("/", "\\").lower())
+        return out
+
+    have = active_modules()
+    todo = []
+    for name in PACK_LUA_ORDER:
+        if name.lower() in have or not os.path.isfile(os.path.join(mod_dir, name)):
+            continue
+        sup = _PACK_SUPERSEDED.get(name)
+        if sup and sup.lower() in have:
+            continue
+        todo.append(name)
+    if todo:
+        backup.make_backup(ini_path, backup_root)
+        idx = None
+        for i, ln in enumerate(lines):
+            t = ln.strip().lower()
+            if t.startswith("lua.module") and "fl26" in t:
+                idx = i
+        if idx is None:
+            idx = next((i for i, ln in enumerate(lines) if ln.strip().lower().startswith("luajit.ext.enabled")), None)
+        block = [f'\tlua.module = "{m}"' for m in todo]
+        if idx is None:
+            lines.extend(block)
+        else:
+            lines[idx + 1:idx + 1] = block
+        with open(ini_path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(nl.join(lines))
+        registered = todo
+    return copied, registered
+
+
 def ensure_sider_livecpk_root(sider_dir: str, folder_name: str, backup_root: str | None = None) -> bool:
     """Ensure `cpk.root = ".\\livecpk\\<folder_name>"` is registered FIRST in sider.ini.
 

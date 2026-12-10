@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.21 (2026-12-10)
+- **Tools > Install FL26 pack modules (all fl26\*.lua / .dll)...**: bundles the 42 files of the FL26 / Mod Studio pack (`fl26chain`, `fl26clubs`, `fl26comptab`, `fl26confgroups`, `fl26swiss`, `fl26regen`... plus their `.dll` and `fl26regen_faces.bin`) and copies the ones missing into `SiderAddons\modules`, registering them in `sider.ini` in the pack's own load order. It never overwrites a file, never removes or reorders a line already in `sider.ini`, keeps `flflags.lua` last among the fl26 modules, and skips `fl26regs600` / `fl26slots250` when the larger `fl26regs2000` / `fl26slots465` are registered. The pack files carry no licence text (see `resources/sider_pack/NOTICE.txt`).
+- If an antivirus deletes the `.dll` files after installing, add `SiderAddons` to its exclusions and run the command again.
+- OTPE: not affected (MEGA only, no shared core change).
+
 ## 0.2.20 (2026-12-10)
 - **Clubs added to a cup no longer replace the ones already in it** (`PesDatabase._next_entry_row()` / `repair_entry_row_ids()`): only the low 16 bits of a `CompetitionEntry.bin` row id are a row number; group-stage cups (EURO) pack extra data in the high bytes (`0x1829209c`). New rows were numbered `max(row_id) + 1`, so they inherited those high bytes (`0x182920d3`), and FL 2027 then kept only those clubs: after adding the Primera B to Copa Chile the game showed only the 16 Primera B clubs out of 32. New rows now take `max(row_id & 0xFFFF) + 1`, and on load the entries of leagues and knockout cups that already had packed high bytes get a plain row id (save once to write the fix). EURO entries are left untouched.
 - Synced with FL: OTPE 0.0.19 (same `pesdb.py`, doc 10).

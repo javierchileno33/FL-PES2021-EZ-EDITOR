@@ -1,0 +1,6 @@
+Modules of the FL26 / FL 2027 Mod Studio pack, bundled at Javier's request so that
+Tools > Install FL26 pack modules can copy them into SiderAddons\modules.
+They are third-party files copied unmodified from a working pack install (2026-12-10).
+No licence text ships with them (the headers name no licence), unlike fl26caps/regs2000/
+hdr255/slots465 in ../sider_fl27, which are MIT (Matozanato). Remove this folder if their
+author asks for it.

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..config import AppConfig
 from ..core.editfile import decrypt_save_file, encrypt_save_file
-from ..core.session import EditorSession, install_fl27_leagues_engine
+from ..core.session import EditorSession, install_fl27_leagues_engine, install_fl27_pack_modules
 from ..i18n import set_language, tr
 from .cups_tab import CupsTab
 from .kits_dialog import GameKitsDialog
@@ -128,6 +128,10 @@ class MainWindow(QMainWindow):
         act_lua_eng = QAction("Install FL 2027 New Leagues Engine (Sider Lua)...", self)
         act_lua_eng.triggered.connect(self._install_fl27_engine)
         m_tools.addAction(act_lua_eng)
+
+        act_pack = QAction("Install FL26 pack modules (all fl26*.lua / .dll)...", self)
+        act_pack.triggered.connect(self._install_fl27_pack)
+        m_tools.addAction(act_pack)
 
         m_tools.addSeparator()
         act_dec = QAction("Decrypt a save file...", self)
@@ -315,6 +319,34 @@ class MainWindow(QMainWindow):
             msg = "Every club with Kitserver kits is already registered in UniformParameter.bin."
         self.statusBar().showMessage(msg.splitlines()[0])
         QMessageBox.information(self, "Fix kits", msg)
+
+    def _install_fl27_pack(self) -> None:
+        sdir = self.session.profile.sider_dir
+        if not sdir or not os.path.isdir(sdir):
+            QMessageBox.warning(self, "FL26 pack modules", "Configure SiderAddons folder first in Tools > Settings.")
+            return
+        ans = QMessageBox.question(
+            self,
+            "Install FL26 pack modules",
+            "Copy the bundled FL26 pack modules (fl26chain, fl26clubs, fl26comptab, fl26swiss, fl26regen, ... and\n"
+            f"their .dll files) into:\n{sdir}\\modules\n\nand register the missing ones in sider.ini (with backup)?\n\n"
+            "Modules or lines already there are never overwritten, removed or reordered. If an antivirus deletes the\n"
+            ".dll files, add the SiderAddons folder to its exclusions first.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from ..config import BACKUP_DIR
+            bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
+            copied, registered = install_fl27_pack_modules(sdir, backup_root=bdir)
+            QMessageBox.information(
+                self,
+                "FL26 pack modules",
+                f"Copied {len(copied)} new file(s) and registered {len(registered)} module(s) in sider.ini.\n"
+                + ("\nRegistered:\n" + "\n".join(registered) if registered else "\nNothing new to register."),
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "FL26 pack modules", str(exc))
 
     def _install_fl27_engine(self) -> None:
         sdir = self.session.profile.sider_dir
