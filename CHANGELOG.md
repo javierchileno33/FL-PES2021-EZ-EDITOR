@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.23 (2026-12-10)
+- **Squads show the in-game Starting XI**: without a readable `EDIT00000000` the editor used to show a best XI it computed itself, while FL 2027 fields `PlayerAssignment.bin` `order` 0..10. It now lists every squad in that `order`, so what you see is what the game plays (with `EDIT00000000` it keeps showing its Game Plan lineup, as before).
+- Synced with FL: OTPE 0.0.21 (same change in its `session.py`).
+
 ## 0.2.22 (2026-12-10)
 - **Removed "Reset EDIT00000000"** (Tools menu and the prompt after saving league/cup changes). Deleting `EDIT00000000` also deletes every team's Game Plan, and without it FL 2027 fields `PlayerAssignment.bin` `order` 0..10 as the Starting XI. That table comes sorted by position in the game data (GK, GK, GK, CB, CB, ...), so every team, Barcelona and Real Madrid included, started with 3 keepers and 8 defenders.
 - **Tools > Fix starting XIs of all teams (best XI per formation)...** (`PesDatabase.fix_starting_elevens()`): puts each team's strongest XI for its own formation (`TacticsFormation.bin`, variant 0) in `order` 0..10, slot by slot, preferring natural positions, then A/B ratings, then overall; the rest of the squad keeps its order. Only the `order` bits change. Asks first when `EDIT00000000` is loaded, because its Game Plans already hold the lineups.
