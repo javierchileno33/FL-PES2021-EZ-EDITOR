@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.18 (2026-12-10)
+- **Cups > Master League cups: new "Add league..." button**: enters every club of a league into the selected cup in one step (e.g. all 16 clubs of *Primera B de Chile*, ID 150, into *Copa Chile*, ID 56). Clubs already in the cup are skipped, so there are no duplicates, and every club stays in its league. The list shows how many clubs of each league are not in the cup yet.
+- **Knockout cups grow their team count** (`PesDatabase.grow_cup_num_teams()`): a pure knockout cup (`reg_type 3` only, e.g. Copa Chile) keeps its size in `CompetitionRegulation.bin` `+11` (`num_teams`). When clubs are added (by league or one by one) and the cup has more entries than that number, it is raised to match (Copa Chile 16 -> 32), so the new clubs are not left out. It is never lowered, and group-stage cups (UCL, Libertadores...) are left alone.
+- Synced with FL: OTPE 0.0.17 (same `pesdb.py`, doc 10).
 ## 0.2.17 (2026-12-10)
 - **New clubs no longer disappear after saving with the other tool** (`PesDatabase.stale_tables()`): when saving, every `pesdb` table already present in the tool's own livecpk folder (`Team`, `PlayerAssignment`, `Tactics`, `TacticsFormation` and the `Competition*` tables) is rewritten from what the editor loaded. Before, saving with MEGA put `PES21EditorAIo` first in `sider.ini` while its old `Team.bin` (from before OTPE created clubs 71581-71596) hid OTPE's, and the game showed `(PT)(C)` and blank crests for those clubs. `Player.bin` is not rewritten (it carries the `EDIT00000000` overlay in memory).
 - Synced with FL: OTPE 0.0.16 (doc 10).

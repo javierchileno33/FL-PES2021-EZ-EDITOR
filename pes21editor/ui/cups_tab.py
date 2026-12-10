@@ -290,7 +290,13 @@ class CompetitionPanel(QWidget):
         self.btn_add_team.clicked.connect(self._add_team)
         self.btn_rem_team = QPushButton("Remove team")
         self.btn_rem_team.clicked.connect(self._remove_team)
+        self.btn_add_league = QPushButton("Add league...")
+        self.btn_add_league.setToolTip("Add every club of a league to this cup in one step (clubs already in it are skipped).")
+        self.btn_add_league.clicked.connect(self._add_league)
+        # Leagues: a club plays in one league only, so adding a whole league there makes no sense.
+        self.btn_add_league.setVisible(kind == KIND_ML)
         t_btns.addWidget(self.btn_add_team)
+        t_btns.addWidget(self.btn_add_league)
         t_btns.addWidget(self.btn_rem_team)
         t_btns.addStretch()
         t_lay.addLayout(t_btns)
@@ -489,8 +495,41 @@ class CompetitionPanel(QWidget):
             # A club plays in one league only; it can enter any number of cups.
             move = self.kind == KIND_LEAGUE
             if self.session.db.add_team_to_comp(dlg.selected_id, self._current_cid, remove_from_other_league=move):
+                if not move:
+                    self.session.db.grow_cup_num_teams(self._current_cid)
                 self._fill_cups()
                 self.data_changed.emit()
+
+    def _add_league(self) -> None:
+        if self._current_cid is None:
+            return
+        db = self.session.db
+        cid = self._current_cid
+        lang = get_language()
+        in_cup = set(db.comp_teams.get(cid, []))
+        items = []
+        for lg in sorted((c for c in db.competitions.values() if c.is_league), key=lambda c: c.id):
+            tids = db.comp_teams.get(lg.id, [])
+            if not tids or lg.id == cid:
+                continue
+            new = sum(1 for t in tids if t not in in_cup)
+            items.append((lg.id, f"{lg.display_name(lang)}  (ID {lg.id}) · {len(tids)} clubs, {new} not in this cup"))
+        dlg = _ClubPickDialog(
+            "Add league to cup", "Select a league; all its clubs will enter this cup:", items, self
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.selected_id is None:
+            return
+        lg = db.competitions[dlg.selected_id]
+        added = db.add_league_to_comp(lg.id, cid)
+        if added:
+            self._fill_cups()
+            self.data_changed.emit()
+        skipped = len(db.comp_teams.get(lg.id, [])) - len(added)
+        msg = f"{len(added)} club(s) of '{lg.display_name(lang)}' added to this cup."
+        if skipped:
+            msg += f"\n{skipped} already in it (skipped)."
+        msg += "\nChanges take effect after File > Save."
+        QMessageBox.information(self, "Add league", msg)
 
     def _remove_team(self) -> None:
         if self._current_cid is None:
