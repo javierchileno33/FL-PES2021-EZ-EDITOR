@@ -1167,6 +1167,31 @@ class PesDatabase:
         """Competition ids in the order of their rows in Competition.bin (the in-game list order)."""
         return [cid for cid in self._comp_order if cid in self.competitions]
 
+    def league_sort_key(self, comp, lang: str = "es") -> tuple:
+        """Sort key for league lists: leagues first, then the game's own Kick Off order (read from
+        sider.log by core/menuorder.load_game_order, plus the positions chosen but not yet played),
+        then A-Z for leagues the game order does not know."""
+        order = self._effective_game_order()
+        r = order.get(comp.id)
+        return (0 if comp.is_league else 1, 0 if r is not None else 1, r if r is not None else 0,
+                comp.display_name(lang).lower())
+
+    def _effective_game_order(self) -> dict[int, int]:
+        base = getattr(self, "game_order", None) or {}
+        moves = getattr(self, "menu_order", None) or {}
+        if not base:
+            return {}
+        seq = sorted(base, key=lambda c: base[c])
+        for cid, after in moves.items():
+            if cid in self.competitions and after in self.competitions:
+                if cid in seq:
+                    seq.remove(cid)
+                if after in seq:
+                    seq.insert(seq.index(after) + 1, cid)
+                else:
+                    seq.append(cid)
+        return {c: i for i, c in enumerate(seq)}
+
     def comp_rank(self, comp_id: int) -> int:
         """Row index of a competition in Competition.bin (in-game list order); unknown ids sort last."""
         try:

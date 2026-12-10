@@ -230,6 +230,11 @@ class EditorSession:
             menuorder.load(self.db, profile.sider_dir)
         except Exception:
             pass
+        try:
+            # the game's real league order, logged by flmenuorder.lua in sider.log
+            menuorder.load_game_order(self.db, profile.game_dir, profile.sider_dir)
+        except Exception:
+            pass
 
         self.kits = KitsManager(
             self.game_files,

@@ -109,8 +109,8 @@ def install(db, sider_dir: str, backup_root: str | None = None) -> str | None:
         return None
     entries = plan(db)
     path = module_path(sider_dir)
-    if not entries and not os.path.isfile(path):
-        return None
+    # Written even with no choices: the module then only logs the game's real league order
+    # (``flmenuorder: ORDER ...`` in sider.log), which the editor reads to list leagues like the game.
     text = render_lua(entries)
     old = None
     if os.path.isfile(path):
@@ -122,8 +122,7 @@ def install(db, sider_dir: str, backup_root: str | None = None) -> str | None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-    if entries:
-        _ensure_ini(sider_dir, backup_root)
+    _ensure_ini(sider_dir, backup_root)
     return path
 
 
@@ -183,10 +182,18 @@ local function table_base()
   return base, rows
 end
 
+local function dump(list, ids_by_slot)
+  -- the editor reads this line from sider.log to show leagues in the game's own order
+  local ids = {}
+  for _, sl in ipairs(list) do
+    local g = ids_by_slot[sl]
+    if g then for _, id in ipairs(g) do ids[#ids + 1] = tostring(id) end end
+  end
+  log("flmenuorder: ORDER " .. table.concat(ids, ","))
+end
+
 function m.init(ctx)
   -- Sider's Lua sandbox has no next() or pcall(): only pairs/ipairs/string/math/table
-  if #MOVES == 0 then log("flmenuorder: no league positions chosen"); return end
-  if ffi == nil then log("flmenuorder: global ffi is nil -- set luajit.ext.enabled = 1 in sider.ini"); return end
   for _, s in ipairs(ORDER_SITES) do
     local got = bin2hex(memory.read(s[1], #s[2] / 2))
     if got ~= s[2] then
@@ -194,16 +201,26 @@ function m.init(ctx)
       return
     end
   end
-  ffi.cdef([[ void* flmenuorder_VirtualAlloc(void*, size_t, uint32_t, uint32_t) asm("VirtualAlloc"); ]])
   local base, rows = table_base()
-  local slot_of = {}
+  local slot_of, ids_by_slot = {}, {}
   for i = 0, rows - 1 do
     local r = memory.read(base + i * STRIDE, 8)
     if r and #r == 8 then
       local id = rd32(r, OFF_ID + 1)
-      if slot_of[id] == nil then slot_of[id] = rd32(r, OFF_SLOT + 1) end
+      if slot_of[id] == nil then
+        local sl = rd32(r, OFF_SLOT + 1)
+        slot_of[id] = sl
+        if ids_by_slot[sl] == nil then ids_by_slot[sl] = {} end
+        local g = ids_by_slot[sl]
+        g[#g + 1] = id
+      end
     end
   end
+  local orig = {}
+  for i = 0, ORDER_N - 1 do orig[#orig + 1] = rd32(memory.read(ORDER_TBL + 4 * i, 4), 1) end
+  if #MOVES == 0 then dump(orig, ids_by_slot); log("flmenuorder: no league positions chosen"); return end
+  if ffi == nil then dump(orig, ids_by_slot); log("flmenuorder: global ffi is nil -- set luajit.ext.enabled = 1 in sider.ini"); return end
+  ffi.cdef([[ void* flmenuorder_VirtualAlloc(void*, size_t, uint32_t, uint32_t) asm("VirtualAlloc"); ]])
   -- the pairs as slots: slot_after[slot] = slot it follows
   local slot_after, order = {}, {}
   for _, mv in ipairs(MOVES) do
@@ -218,7 +235,7 @@ function m.init(ctx)
       log(string.format("flmenuorder: regulation %d (slot %d) goes after regulation %d (slot %d)", mv[1], sl, mv[2], an))
     end
   end
-  if #order == 0 then log("flmenuorder: nothing to place"); return end
+  if #order == 0 then dump(orig, ids_by_slot); log("flmenuorder: nothing to place"); return end
   -- the shipped 89 slots, without the ones we move
   local list = {}
   for i = 0, ORDER_N - 1 do
@@ -255,6 +272,7 @@ function m.init(ctx)
   local late = {}
   for _, sl in ipairs(pending) do list[#list + 1] = sl; late[#late + 1] = tostring(sl) end
   local n = #list
+  dump(list, ids_by_slot)
   local buf = ffi.C.flmenuorder_VirtualAlloc(nil, 4 * n, 0x3000, 0x04)
   if buf == nil then log("flmenuorder: VirtualAlloc failed -- league order left as it is"); return end
   local t = ffi.cast("uint32_t*", buf)
@@ -272,3 +290,47 @@ end
 
 return m
 '''
+
+
+_ORDER_RE = re.compile(r"flmenuorder:\s*ORDER\s+([0-9,]+)")
+
+
+def find_logs(game_dir: str, sider_dir: str) -> list[str]:
+    cands = []
+    for d in (sider_dir, os.path.dirname(sider_dir.rstrip("\\/")) if sider_dir else "", game_dir):
+        if d:
+            p = os.path.join(d, "sider.log")
+            if os.path.isfile(p) and p not in cands:
+                cands.append(p)
+    return cands
+
+
+def load_game_order(db, game_dir: str, sider_dir: str) -> bool:
+    """Read the last ``flmenuorder: ORDER`` line of sider.log into ``db.game_order``
+    ({comp_id: position}).  Needs one run of the game with the fl26 pack + flmenuorder.lua."""
+    best = None
+    for p in find_logs(game_dir, sider_dir):
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = _ORDER_RE.search(line)
+                    if m:
+                        best = (os.path.getmtime(p), m.group(1)) if best is None or os.path.getmtime(p) >= best[0] else best
+        except OSError:
+            continue
+    db.game_order = {}
+    if not best:
+        return False
+    by_reg: dict[int, list[int]] = {}
+    for cid, comp in db.competitions.items():
+        rid = league_reg_id(db, cid)
+        if rid is not None:
+            by_reg.setdefault(rid, []).append(cid)
+    seq: list[int] = []
+    for tok in best[1].split(","):
+        if tok.isdigit():
+            for cid in by_reg.get(int(tok), []):
+                if cid not in seq:
+                    seq.append(cid)
+    db.game_order = {cid: i for i, cid in enumerate(seq)}
+    return bool(seq)

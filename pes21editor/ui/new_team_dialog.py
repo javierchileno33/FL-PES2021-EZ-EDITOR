@@ -53,7 +53,7 @@ class NewTeamDialog(QDialog):
             c for c in session.db.competitions.values()
             if c.is_league or c.is_national_group
         ]
-        leagues.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
+        leagues.sort(key=lambda c: session.db.league_sort_key(c, lang))
         for c in leagues:
             self.cmb_league.addItem(f"{c.display_name(lang)} (ID {c.id})", c.id)
         lay.addWidget(self.cmb_league)

@@ -269,7 +269,7 @@ class LeaguePanel(QWidget):
             c for c in self.session.db.competitions.values()
             if (c.is_league or c.is_national_group) and self.session.db.comp_teams.get(c.id)
         ]
-        comps.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
+        comps.sort(key=lambda c: self.session.db.league_sort_key(c, lang))
         for c in comps:
             self.cmb_comp.addItem(f"{c.display_name(lang)}  (ID {c.id})", c.id)
         self._updating = False
@@ -683,7 +683,7 @@ class LeaguePanel(QWidget):
         lang = get_language()
         items = [
             (c.id, f"{c.display_name(lang)}  (ID {c.id})")
-            for c in sorted(db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            for c in sorted(db.competitions.values(), key=lambda c: db.league_sort_key(c, lang))
             if c.is_league and c.id != self._current_cid
         ]
         cur = db.competitions[self._current_cid].display_name(lang)
@@ -709,7 +709,7 @@ class LeaguePanel(QWidget):
         lang = get_language()
         items = [
             (c.id, f"{c.display_name(lang)}  (ID {c.id}, {len(self.session.db.comp_teams.get(c.id, []))} teams)")
-            for c in sorted(self.session.db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            for c in sorted(self.session.db.competitions.values(), key=lambda c: self.session.db.league_sort_key(c, lang))
             if c.is_league and c.id != self._current_cid
         ]
         cur_name = self.session.db.competitions[self._current_cid].display_name(lang)
