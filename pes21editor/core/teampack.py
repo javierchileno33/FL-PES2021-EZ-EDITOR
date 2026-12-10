@@ -9,6 +9,8 @@ A pack is a zip.  ``manifest.json`` lists the clubs; each club lives in ``teams/
 * ``kits/sider/<slot>/<file>``      Kitserver folder (``content/kits/<folder>/p1`` ...) when map.txt has one
 * ``faces/<i>/<rel path>``          ``face/real/<player id>/`` of squad member ``i`` (face.fpk, tattoos, ...)
 * ``faces/<i>/appearance.bin``      his 60-byte PlayerAppearance.bin record
+* ``faces/<i>/miniface.dds``       his 128x128 DXT5 miniface ``common/render/symbol/player/<id>.dds``
+                                   (path inferred from the regen pack, doc 19; same as Misc. Editor)
 
 Players are matched **by squad position**, never by id, so the pack imports into a club whose
 players have other ids (faces are copied to the target player's id).
@@ -39,6 +41,7 @@ VERSION = 1
 FLAG_DIR = "common/render/symbol/flag/"
 TEX_DIR = "Asset/model/character/uniform/texture/#windx11/"
 JOURNAL = "journal.json"
+MINI_DIR = "common/render/symbol/player/"
 
 
 # ------------------------------------------------------------------------------ export
@@ -111,7 +114,7 @@ def _appearance_record(session, pid: int) -> bytes | None:
 def _write_team(session, zf: zipfile.ZipFile, base: str, tid: int, idx_look) -> dict:
     payload = team_io.team_payload(session, tid)
     zf.writestr(f"{base}/team.json", json.dumps(payload, indent=2, ensure_ascii=False))
-    stats = {"crests": 0, "kit_defs": 0, "kit_textures": 0, "sider_files": 0, "faces": 0, "tattoos": 0}
+    stats = {"crests": 0, "kit_defs": 0, "kit_textures": 0, "sider_files": 0, "faces": 0, "tattoos": 0, "minifaces": 0}
     for fn, data in _crest_files(session, tid).items():
         zf.writestr(f"{base}/crest/{fn}", data)
         stats["crests"] += 1
@@ -143,6 +146,10 @@ def _write_team(session, zf: zipfile.ZipFile, base: str, tid: int, idx_look) -> 
         rec = _appearance_record(session, pid)
         if rec:
             zf.writestr(f"{base}/faces/{i}/appearance.bin", rec)
+        mini = session.game_files.read(f"{MINI_DIR}{pid}.dds")
+        if mini:
+            zf.writestr(f"{base}/faces/{i}/miniface.dds", mini)
+            stats["minifaces"] += 1
     return {"dir": base, "tid": tid, "name": payload["name"], "players": len(squad), **stats}
 
 
@@ -299,6 +306,7 @@ def import_team_from_pack(session, zf: zipfile.ZipFile, base: str, target_tid: i
     squad = session.db.team_squads.get(target_tid, [])
     faces = 0
     recs: dict[int, bytes] = {}
+    minis = 0
     for n in names:
         if not n.startswith(f"{base}/faces/") or n.endswith("/"):
             continue
@@ -309,12 +317,16 @@ def import_team_from_pack(session, zf: zipfile.ZipFile, base: str, target_tid: i
         if rel == "appearance.bin":
             recs[pid] = zf.read(n)
             continue
+        if rel == "miniface.dds":
+            j.put(os.path.join(out_root, *MINI_DIR.split("/"), f"{pid}.dds"), zf.read(n))
+            minis += 1
+            continue
         j.put(os.path.join(out_root, *appearance.face_prefix(pid).rstrip("/").split("/"), *rel.split("/")),
               zf.read(n))
         faces += 1
     _patch_appearance(session, j, out_root, recs)
     return {**rep, "crests": crests, "kit_files": kits + len(blobs) + len(sider_files),
-            "face_files": faces, "appearance": len(recs)}
+            "face_files": faces, "appearance": len(recs), "minifaces": minis}
 
 
 def _map_sider_kits(session, j: _Journal, tid: int, folder: str) -> None:
