@@ -156,6 +156,21 @@ class LeaguePanel(QWidget):
         self.lbl_comp_info.setStyleSheet("color: #444444;")
         s_lay.addWidget(self.lbl_comp_info)
 
+        pos_row = QHBoxLayout()
+        self.lbl_pos = QLabel("Menu position: —")
+        self.lbl_pos.setStyleSheet("color: #005a9e;")
+        self.btn_pos_up = QPushButton("League up")
+        self.btn_pos_up.clicked.connect(lambda: self._move_comp(-1))
+        self.btn_pos_down = QPushButton("League down")
+        self.btn_pos_down.clicked.connect(lambda: self._move_comp(1))
+        self.btn_pos_after = QPushButton("Place below...")
+        self.btn_pos_after.clicked.connect(self._place_below)
+        pos_row.addWidget(self.lbl_pos, 1)
+        pos_row.addWidget(self.btn_pos_up)
+        pos_row.addWidget(self.btn_pos_down)
+        pos_row.addWidget(self.btn_pos_after)
+        s_lay.addLayout(pos_row)
+
         pr_row = QHBoxLayout()
         self.lbl_promo = QLabel("Promotion / Relegation: —")
         self.lbl_promo.setStyleSheet("color: #005a9e;")
@@ -282,6 +297,7 @@ class LeaguePanel(QWidget):
             self.lbl_logo.setPixmap(pil_to_qpixmap.__self__ if False else None)
             self.lbl_logo.setText("No logo")
             return
+        self._update_pos_label()
 
         lang = get_language()
         self.ed_name.setText(comp.display_name(lang))
@@ -580,6 +596,38 @@ class LeaguePanel(QWidget):
     def _open_selection(self) -> None:
         if self._current_cid is not None:
             self.open_selection_requested.emit(self._current_cid)
+
+    def _update_pos_label(self) -> None:
+        cid = self._current_cid
+        leagues = [c for c in self.session.db.competition_order() if self.session.db.competitions[c].is_league]
+        if cid in leagues:
+            self.lbl_pos.setText(f"Menu position: league {leagues.index(cid) + 1} of {len(leagues)} (Competition.bin order)")
+        else:
+            self.lbl_pos.setText("Menu position: —")
+
+    def _move_comp(self, delta: int) -> None:
+        if self._current_cid is None:
+            return
+        if self.session.db.move_competition(self._current_cid, delta=delta):
+            self._update_pos_label()
+            self.league_changed.emit()
+
+    def _place_below(self) -> None:
+        if self._current_cid is None:
+            return
+        db = self.session.db
+        lang = get_language()
+        items = [
+            (cid, f"{db.competitions[cid].display_name(lang)}  (ID {cid})")
+            for cid in db.competition_order()
+            if db.competitions[cid].is_league and cid != self._current_cid
+        ]
+        cur = db.competitions[self._current_cid].display_name(lang)
+        dlg = _ClubPickDialog("Place league below", f"Put '{cur}' right below which league? (list order)", items, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
+            if db.move_competition(self._current_cid, after_id=dlg.selected_id):
+                self._update_pos_label()
+                self.league_changed.emit()
 
     def _link_d2_below(self) -> None:
         if self._current_cid is None:
