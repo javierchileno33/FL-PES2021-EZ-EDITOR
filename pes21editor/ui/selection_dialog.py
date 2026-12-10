@@ -112,7 +112,7 @@ class SelectionDialog(QDialog):
             c for c in self.session.db.competitions.values()
             if c.is_league or c.is_national_group
         ]
-        comps.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
+        comps.sort(key=lambda c: (0 if c.is_league else 1, self.session.db.comp_rank(c.id)))
         target_item = None
         for c in comps:
             cnt = len(self.session.db.comp_teams.get(c.id, []))

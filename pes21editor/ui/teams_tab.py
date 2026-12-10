@@ -344,7 +344,7 @@ class TeamsTab(QWidget):
             c for c in db.competitions.values()
             if (c.is_league or c.is_national_group) and db.comp_teams.get(c.id)
         ]
-        leagues.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
+        leagues.sort(key=lambda c: (0 if c.is_league else 1, db.comp_rank(c.id)))
 
         shown_tids: set[int] = set()
         for comp in leagues:
@@ -775,7 +775,7 @@ class TeamsTab(QWidget):
         lang = get_language()
         leagues = [
             (c.id, f"{c.display_name(lang)}  (ID {c.id}, {len(self.session.db.comp_teams.get(c.id, []))} teams)")
-            for c in sorted(self.session.db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            for c in sorted(self.session.db.competitions.values(), key=lambda c: self.session.db.comp_rank(c.id))
             if c.is_league or c.is_national_group
         ]
         dlg = _ClubPickDialog("Move to league", f"Move '{team.name}' to:", leagues, self)

@@ -259,7 +259,7 @@ class LeaguePanel(QWidget):
             c for c in self.session.db.competitions.values()
             if (c.is_league or c.is_national_group) and self.session.db.comp_teams.get(c.id)
         ]
-        comps.sort(key=lambda c: (0 if c.is_league else 1, c.display_name(lang).lower()))
+        comps.sort(key=lambda c: (0 if c.is_league else 1, self.session.db.comp_rank(c.id)))
         for c in comps:
             self.cmb_comp.addItem(f"{c.display_name(lang)}  (ID {c.id})", c.id)
         self._updating = False
@@ -609,7 +609,7 @@ class LeaguePanel(QWidget):
         if self._current_cid is None:
             return
         if self.session.db.move_competition(self._current_cid, delta=delta):
-            self._update_pos_label()
+            self.refresh()
             self.league_changed.emit()
 
     def _place_below(self) -> None:
@@ -626,7 +626,7 @@ class LeaguePanel(QWidget):
         dlg = _ClubPickDialog("Place league below", f"Put '{cur}' right below which league? (list order)", items, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
             if db.move_competition(self._current_cid, after_id=dlg.selected_id):
-                self._update_pos_label()
+                self.refresh()
                 self.league_changed.emit()
 
     def _link_d2_below(self) -> None:
@@ -635,7 +635,7 @@ class LeaguePanel(QWidget):
         lang = get_language()
         items = [
             (c.id, f"{c.display_name(lang)}  (ID {c.id}, {len(self.session.db.comp_teams.get(c.id, []))} teams)")
-            for c in sorted(self.session.db.competitions.values(), key=lambda c: c.display_name(lang).lower())
+            for c in sorted(self.session.db.competitions.values(), key=lambda c: self.session.db.comp_rank(c.id))
             if c.is_league and c.id != self._current_cid
         ]
         cur_name = self.session.db.competitions[self._current_cid].display_name(lang)

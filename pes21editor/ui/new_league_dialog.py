@@ -90,7 +90,7 @@ class NewLeagueDialog(QDialog):
         self.cmb_tpl = QComboBox()
         lang = get_language()
         leagues = [c for c in session.db.competitions.values() if c.is_league]
-        leagues.sort(key=lambda c: c.display_name(lang).lower())
+        leagues.sort(key=lambda c: self.session.db.comp_rank(c.id))
         for c in leagues:
             cnt = len(session.db.comp_teams.get(c.id, []))
             self.cmb_tpl.addItem(f"{c.display_name(lang)} ({cnt} teams, ID {c.id})", c.id)

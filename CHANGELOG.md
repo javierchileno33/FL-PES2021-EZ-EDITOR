@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.27 (2026-12-10)
+- **Leagues are listed in the in-game order** (row order of `Competition.bin`, which *League up / down / Place below...* edit) instead of A-Z: Teams tab list, league selector, Add/remove teams, New team, Add league, Link D2. New `PesDatabase.comp_rank()` (shared core, same in Misc. Editor).
+
 ## 0.2.26 (2026-12-10)
 - **Move a league up/down in the game's league list**: in the league panel (Teams tab) new *League up*, *League down* and *Place below...* buttons reorder the league's row in `Competition.bin` (e.g. put Primera B right below Primera). Only the row order changes (ids, entries and regulations are untouched). Shows the current position. New `PesDatabase.move_competition()` / `competition_order()` (shared core, identical in Misc. Editor).
 - Untested in game: the row order of `Competition.bin` is the leading hypothesis for the Select Team list order (vanilla order England, Italy, Spain, France... matches the file); new leagues were appended at the end.
