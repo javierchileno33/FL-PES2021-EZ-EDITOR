@@ -31,7 +31,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import BACKUP_DIR
-from ..core import ftex, team_io
+from ..core import chaincups, ftex, team_io
+from ..core.chaincups import fit_size
 from ..core.pesdb import CompetitionRecord
 from ..core.session import EditorSession
 from ..i18n import get_language
@@ -530,6 +531,51 @@ class CompetitionPanel(QWidget):
             msg += f"\n{skipped} already in it (skipped)."
         msg += "\nChanges take effect after File > Save."
         QMessageBox.information(self, "Add league", msg)
+        self._offer_chain_cup(lg.id, cid)
+
+    def _offer_chain_cup(self, lower_cid: int, cup_cid: int) -> None:
+        """FL 2027 fills a national cup with the region's lowest-regulation-id league and the one
+        linked below it: tell fl26chain which leagues fill this cup (what FL Mod Studio does)."""
+        db = self.session.db
+        cup_reg = db.comp_reg_id(cup_cid)
+        lower_reg = db.comp_reg_id(lower_cid)
+        if not cup_reg or not lower_reg:
+            return
+        counts: dict[int, int] = {}
+        for tid in db.comp_teams.get(cup_cid, []):
+            for lg in db.competitions.values():
+                if lg.is_league and lg.id != lower_cid and lg.id != cup_cid and tid in db.comp_teams.get(lg.id, []):
+                    counts[lg.id] = counts.get(lg.id, 0) + 1
+        if not counts:
+            return
+        upper_cid = max(counts, key=counts.get)
+        upper_reg = db.comp_reg_id(upper_cid)
+        sdir = self.session.profile.sider_dir
+        if not upper_reg or not sdir or not os.path.isdir(sdir):
+            return
+        total = len(db.comp_teams.get(cup_cid, []))
+        size = fit_size(total)
+        ans = QMessageBox.question(
+            self,
+            "Add league",
+            "FL 2027 fills a national cup with the region's league of lowest regulation id plus the league "
+            "linked below it, so the added clubs may still be left out.\n\n"
+            f"Tell the game to fill cup {cup_reg} with leagues {upper_reg} and {lower_reg} "
+            f"(up to {size} clubs)? This adds one managed line to SiderAddons\\modules\\fl26chain.lua "
+            "(needs the FL26 pack; backup made).",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
+            chaincups.set_cup(sdir, cup_reg, upper_reg, lower_reg, size, backup_root=bdir)
+            QMessageBox.information(
+                self, "Add league",
+                f"fl26chain.lua updated: cup {cup_reg} <- leagues {upper_reg} + {lower_reg}, up to {size} clubs.\n"
+                "Start a NEW Master League to see it.",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Add league", str(exc))
 
     def _remove_team(self) -> None:
         if self._current_cid is None:

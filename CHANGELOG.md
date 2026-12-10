@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.24 (2026-12-10)
+- **Add league now makes the game really use the clubs** (what FL Mod Studio does with `cupall=1`): FL 2027 fills the national cup of a region with the region's league of LOWEST regulation id plus the league linked below it. Primera B (reg 11) is lower than Primera (reg 67), so after adding it to Copa Chile the game showed only the 16 Primera B clubs even though all 32 were in `CompetitionEntry`. After *Add league...* the editor offers to write a managed line in `SiderAddons\modules\fl26chain.lua` (`CUPS = { {cup_reg, upper_reg, lower_reg, true, size} }`, with backup) so `fl26chain.dll` fills the cup with both leagues. Needs the FL26 pack (Tools menu) and a NEW Master League. Tested in game: Copa Chile shows both leagues.
+- New shared `core/chaincups.py` (identical in OTPE 0.0.22) and `PesDatabase.comp_reg_id()`.
+
 ## 0.2.23 (2026-12-10)
 - **Squads show the in-game Starting XI**: without a readable `EDIT00000000` the editor used to show a best XI it computed itself, while FL 2027 fields `PlayerAssignment.bin` `order` 0..10. It now lists every squad in that `order`, so what you see is what the game plays (with `EDIT00000000` it keeps showing its Game Plan lineup, as before).
 - Synced with FL: OTPE 0.0.21 (same change in its `session.py`).
