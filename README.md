@@ -32,4 +32,4 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "EZ.EDITOR.0.2.1" 
 ```
 
 ## Shared core with the sibling tool
-`core/` modules `backup`, `cpk`, `editfile`, `ftex`, `gamefiles`, `kits`, `kitreg`, `pesdb` and `uniparam` are identical in [FL: OTPE](https://github.com/javierchileno33/FL-PES2021-MISC.EDITOR) and [FL/PES 2021 MEGA EDITOR](https://github.com/javierchileno33/FL-PES2021-EZ-EDITOR). Fix them in both and check with `herramientas/check_core_sync.py` from [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO/blob/main/10-sincronia-otpe-megaeditor.md).
+`core/` modules `backup`, `cpk`, `editfile`, `ftex`, `gamefiles`, `kits`, `kitreg`, `pesdb` and `uniparam` are identical in [EZ MISC. EDITOR](https://github.com/javierchileno33/FL-PES2021-MISC.EDITOR) and [EZ EDITOR](https://github.com/javierchileno33/FL-PES2021-EZ-EDITOR). Fix them in both and check with `herramientas/check_core_sync.py` from [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO/blob/main/10-sincronia-otpe-megaeditor.md).
