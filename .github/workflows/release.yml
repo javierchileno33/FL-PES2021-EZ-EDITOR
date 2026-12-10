@@ -7,9 +7,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Safety net: pushes made by some tools/tokens do not fire `push` workflows, so every
+  # 30 min a cheap check builds the release if the current version still has none.
+  schedule:
+    - cron: "*/30 * * * *"
 
 permissions:
   contents: write
+
+# One release run at a time: a queued run then sees the release already exists and skips.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   windows:
