@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1
+- **Ko-fi button** in the top-right corner of EZ EDITOR: opens https://ko-fi.com/javierchileno33 in the browser.
+
 ## 0.1.0 (2026-12-11)
 - **FL/PES 2021 MEGAEDITOR is now EZ EDITOR** and the version counter restarts at 0.1.0 (last MEGAEDITOR build was 0.3.1; every entry below is the history before the rename). The exe is `EZ.EDITOR.<version>.exe` and releases use the tag `ez-v<version>` (old `v0.x` tags are the pre-rename MEGAEDITOR builds). Settings and data folders keep their names (`%APPDATA%\PES2021EditorAIo`, `livecpk\PES21EditorAIo`), so nothing saved before is lost. No functional changes.
 

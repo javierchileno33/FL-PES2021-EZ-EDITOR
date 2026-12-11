@@ -8,13 +8,14 @@ Exact 3-tab structure:
 
 import os
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QStatusBar,
     QTabWidget,
 )
@@ -34,6 +35,20 @@ from .settings_dialog import SettingsDialog
 from .squad_dialog import SquadDialog
 from .teams_tab import TeamsTab
 from .transfers_tab import TransfersTab
+
+
+KOFI_URL = "https://ko-fi.com/javierchileno33"
+
+
+def kofi_button(parent=None) -> QPushButton:
+    """Small Ko-fi support button; opens the page in the default browser."""
+    b = QPushButton("\u2615 Ko-fi", parent)
+    b.setToolTip("Support the author on Ko-fi")
+    b.setCursor(Qt.PointingHandCursor)
+    b.setStyleSheet("QPushButton{background:#ff5e5b;color:white;font-weight:bold;border:none;border-radius:4px;padding:3px 10px;margin:2px}"
+                    "QPushButton:hover{background:#e04643}")
+    b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(KOFI_URL)))
+    return b
 
 
 class MainWindow(QMainWindow):
@@ -59,6 +74,8 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         mb = self.menuBar()
         mb.clear()
+        if mb.cornerWidget(Qt.TopRightCorner) is None:
+            mb.setCornerWidget(kofi_button(mb), Qt.TopRightCorner)
 
         # File menu (matching PES-13-EDITOR)
         m_file = mb.addMenu("File")
