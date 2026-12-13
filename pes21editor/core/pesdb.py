@@ -1557,6 +1557,19 @@ class PesDatabase:
             c_lo.raw = bytes(buf)
             c_lo.area = c_up.area
             self.dirty_tables.add("Competition")
+
+        # A lower division must NOT keep a continental confederation: the game's exe gives
+        # every league whose Competition.bin confederation is CONMEBOL/UEFA/... its own
+        # continental places, so a second division left on e.g. CONMEBOL sent 4 of its clubs
+        # to the Libertadores (verified in game, Chile's Primera B, 2026-12-13). Confederation
+        # 0 ("none") removes those places and keeps the national cup working (7 = OFC broke
+        # the Copa Chile).
+        if c_lo is not None and len(c_lo.raw) == COMP_REC and (c_lo.raw[6] & 0x0F) != 0:
+            buf = bytearray(c_lo.raw)
+            buf[6] = buf[6] & 0xF0
+            c_lo.raw = bytes(buf)
+            c_lo.conf = 0
+            self.dirty_tables.add("Competition")
         return True
 
     def unlink_promotion_relegation(self, comp_id: int) -> bool:

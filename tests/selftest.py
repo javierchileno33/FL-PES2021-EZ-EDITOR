@@ -109,6 +109,8 @@ def test_fl27_core_roundtrip() -> None:
         assert db.get_promotion_relegation(9) == (None, 66)
         assert db.get_promotion_relegation(66) == (9, None)
         assert db.link_promotion_relegation(23, new_league.id)
+        # a lower division loses its continental confederation (no Libertadores places)
+        assert db.competitions[new_league.id].conf == 0 and (db.competitions[new_league.id].raw[6] & 0x0F) == 0
         new_cup = db.create_domestic_cup("Copa Uruguay Test", "URUGUAY_D1_CUP", new_league.id)
         assert new_cup.id in db.competitions and new_team.id in db.comp_teams[new_cup.id]
 

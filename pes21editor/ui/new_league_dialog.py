@@ -349,10 +349,10 @@ class NewLeagueDialog(QDialog):
             ltgt = self.cmb_link_target.currentData()
             if lmode == "below" and ltgt is not None:
                 self.session.db.link_promotion_relegation(int(ltgt), comp.id)
-                extra_notes.append(f"Linked as D2 promoting to ID {ltgt}.")
+                extra_notes.append(f"Linked as D2 promoting to ID {ltgt}. Its confederation was set to None (no Libertadores / continental places).")
             elif lmode == "above" and ltgt is not None:
                 self.session.db.link_promotion_relegation(comp.id, int(ltgt))
-                extra_notes.append(f"Linked as D1 relegating to ID {ltgt}.")
+                extra_notes.append(f"Linked as D1 relegating to ID {ltgt}. The lower league (ID {ltgt}) now has confederation None (no continental places).")
 
             # Create domestic cup if requested
             if self.chk_cup.isChecked():

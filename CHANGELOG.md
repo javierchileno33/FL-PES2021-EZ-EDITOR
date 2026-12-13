@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2
+- **A lower division no longer gets continental places.** Linking a league as the division below another one (*Promotion / Relegation* in the new-league dialog, or *Link promotion/relegation* in the league panel) now sets the lower league's confederation in `Competition.bin` to **None (0)**. The game gives every league whose confederation is CONMEBOL/UEFA/... its own places in the continental cup, so Chile's Primera B sent 4 clubs to the Libertadores. Verified in game (Liga Master): Libertadores only with the Primera clubs and Copa Chile with its 32 teams. (Using another confederation such as OFC also removed the places but broke the national cup.) Leagues already linked keep their old value: re-link them or set the confederation to None. If you use a `fl26world.txt`, the league line must have `conf=0` too.
+
 ## 0.1.1
 - **Ko-fi button** in the top-right corner of EZ EDITOR: opens https://ko-fi.com/javierchileno33 in the browser.
 
