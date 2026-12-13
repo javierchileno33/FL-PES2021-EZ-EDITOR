@@ -115,62 +115,39 @@ class MainWindow(QMainWindow):
         act_exit.triggered.connect(self.close)
         m_file.addAction(act_exit)
 
-        # Tools menu (matching PES-13-EDITOR)
+        # Tools menu, grouped by topic (names of the actions are unchanged)
         m_tools = mb.addMenu("Tools")
-        act_sel = QAction("Team selection: add / remove teams...", self)
-        act_sel.triggered.connect(lambda: self._open_selection(None))
-        m_tools.addAction(act_sel)
 
-        act_new_team = QAction("Create new team...", self)
-        act_new_team.triggered.connect(self._open_new_team)
-        m_tools.addAction(act_new_team)
+        def _add(menu, text, slot):
+            act = QAction(text, self)
+            act.triggered.connect(slot)
+            menu.addAction(act)
+            return act
 
-        act_new_league = QAction("Create new league...", self)
-        act_new_league.triggered.connect(self._open_new_league)
-        m_tools.addAction(act_new_league)
+        m_teams = m_tools.addMenu("Teams && Leagues")
+        _add(m_teams, "Team selection: add / remove teams...", lambda: self._open_selection(None))
+        _add(m_teams, "Create new team...", self._open_new_team)
+        _add(m_teams, "Create new league...", self._open_new_league)
 
-        m_tools.addSeparator()
-        act_settings = QAction("Game & Sider folders (Settings)...", self)
-        act_settings.triggered.connect(self._open_settings)
-        m_tools.addAction(act_settings)
+        m_fix = m_tools.addMenu("Fixes")
+        _add(m_fix, "Fix starting XIs of all teams (best XI per formation)...", self._fix_starting_elevens)
+        _add(m_fix, "Fix kits of new clubs (UniformParameter.bin)...", self._fix_new_club_kits)
 
-        act_fix_xi = QAction("Fix starting XIs of all teams (best XI per formation)...", self)
-        act_fix_xi.triggered.connect(self._fix_starting_elevens)
-        m_tools.addAction(act_fix_xi)
+        m_mods = m_tools.addMenu("Sider modules")
+        _add(m_mods, "Add ALL modules (engine + FL26 pack + flags + menu order + kits)...", self._install_all_modules)
+        m_mods.addSeparator()
+        _add(m_mods, "Install FL 2027 New Leagues Engine (Sider Lua)...", self._install_fl27_engine)
+        _add(m_mods, "Install FL26 pack modules (all fl26*.lua / .dll)...", self._install_fl27_pack)
 
-        act_fix_kits = QAction("Fix kits of new clubs (UniformParameter.bin)...", self)
-        act_fix_kits.triggered.connect(self._fix_new_club_kits)
-        m_tools.addAction(act_fix_kits)
-
-        act_all = QAction("Add ALL modules (engine + FL26 pack + flags + menu order + kits)...", self)
-        act_all.triggered.connect(self._install_all_modules)
-        m_tools.addAction(act_all)
-
-        act_lua_eng = QAction("Install FL 2027 New Leagues Engine (Sider Lua)...", self)
-        act_lua_eng.triggered.connect(self._install_fl27_engine)
-        m_tools.addAction(act_lua_eng)
-
-        act_pack = QAction("Install FL26 pack modules (all fl26*.lua / .dll)...", self)
-        act_pack.triggered.connect(self._install_fl27_pack)
-        m_tools.addAction(act_pack)
+        m_saves = m_tools.addMenu("Save files")
+        _add(m_saves, "Decrypt a save file...", self._decrypt_save)
+        _add(m_saves, "Encrypt a save file...", self._encrypt_save)
 
         m_tools.addSeparator()
-        act_dec = QAction("Decrypt a save file...", self)
-        act_dec.triggered.connect(self._decrypt_save)
-        m_tools.addAction(act_dec)
-
-        act_enc = QAction("Encrypt a save file...", self)
-        act_enc.triggered.connect(self._encrypt_save)
-        m_tools.addAction(act_enc)
-
-        m_tools.addSeparator()
+        _add(m_tools, "Game & Sider folders (Settings)...", self._open_settings)
         m_lang = m_tools.addMenu("Language")
-        act_en = QAction("English", self)
-        act_en.triggered.connect(lambda: self._change_lang("en"))
-        act_es = QAction("Español", self)
-        act_es.triggered.connect(lambda: self._change_lang("es"))
-        m_lang.addAction(act_en)
-        m_lang.addAction(act_es)
+        _add(m_lang, "English", lambda: self._change_lang("en"))
+        _add(m_lang, "Español", lambda: self._change_lang("es"))
 
         # Help menu
         m_help = mb.addMenu("Help")

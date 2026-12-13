@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4
+- **Tools menu organised by topic.** Same actions and names, now grouped in submenus: *Teams & Leagues*, *Fixes*, *Sider modules*, *Save files*; *Game & Sider folders (Settings)* and *Language* stay at the top level. Nothing changes in what each tool does.
+
 ## 0.1.3
 - **`fl26world.txt` follows the lower division's confederation.** When a league is linked as a lower division (0.1.2 already sets `conf = 0` in `Competition.bin`), saving now also writes `conf=0` on that league's `league <reg>` line of `SiderAddons\modules\fl26world.txt` (backup first; only an existing file and an existing line are edited, the file is never created). The fix needs both at once.
 
