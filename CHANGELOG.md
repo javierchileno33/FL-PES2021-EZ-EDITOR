@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.7
+- **eFootball PES 2021 can now be opened from the game selector** (it was locked as "Coming next"). Beta: it reads the pesdb tables (Data\\dt00) and saves to `livecpk\\PES21EditorAIo` through Sider. Verified in game: a team-name change. For plain PES 2021 the Sider folder is the game folder itself (Sider sits next to `PES2021.exe`); use Tools > Sider modules > Install Sider itself first. Not yet verified: EDIT00000000 saving, kits, faces.
+
 ## 0.1.6
 - **Tools > Sider modules > Install Sider itself (PES 2021).** A plain PES 2021 has no Sider (Football Life ships its own). The new action downloads the official Sider 7.4.1 (pes-modding/sider7, by juce) and copies `sider.exe`, `sider.dll`, `sider.ini`, `gamepad.ini` and `toggle.wav` next to `PES2021.exe`, plus empty `modules`, `livecpk` and `content` folders. Nothing existing is overwritten; `Data` and `download` are never touched. Verified on a PES 2021 install (Sider loads, hooks the game, rewrites UniformParameter); the button itself is not yet tried in the app.
 

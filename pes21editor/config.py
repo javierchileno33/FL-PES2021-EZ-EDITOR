@@ -91,6 +91,8 @@ class AppConfig:
                     if detected.game_dir:
                         cfg.profiles[gid] = detected
                 # Migrate legacy v0.1.0 auto-filled tables27 path so Sider livecpk / FL Mod Studio worlds take priority
+                if gid == "pes2021" and prof.game_dir:
+                    prof.sider_dir = prof.game_dir
                 if prof.pesdb_dir and "FL26ModStudio" in prof.pesdb_dir and "tables" in prof.pesdb_dir:
                     prof.pesdb_dir = ""
         return cfg
@@ -205,7 +207,7 @@ def auto_detect_profile(game_id: str) -> GameProfile:
                 prof.game_dir = p
                 break
         if prof.game_dir:
-            prof.sider_dir = _find_sider_dir(prof.game_dir)
+            prof.sider_dir = prof.game_dir  # plain PES 2021: Sider sits next to PES2021.exe
         base = os.path.join(docs, "KONAMI", "eFootball PES 2021 SEASON UPDATE")
         if os.path.isdir(base):
             found = []

@@ -70,7 +70,7 @@ class GameSelectorDialog(QDialog):
         cards_spec = [
             ("fl2027", tr("game_fl27"), tr("game_fl27_desc"), True),
             ("fl2026", tr("game_fl26"), tr("game_fl26_desc"), True),
-            ("pes2021", tr("game_pes21"), tr("game_pes21_desc"), False),
+            ("pes2021", tr("game_pes21"), tr("game_pes21_desc"), True),
         ]
         for gid, title, desc, enabled in cards_spec:
             self._root.addWidget(self._make_card(gid, title, desc, enabled))
