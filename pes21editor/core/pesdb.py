@@ -606,6 +606,7 @@ class PesDatabase:
         self.stadiums: dict[int, str] = {}
         self.competitions: dict[int, CompetitionRecord] = {}
         self._comp_order: list[int] = []
+        self.world_conf0: set[int] = set()
         self._reg_records: list[bytearray] = []
         # Manual Select Team flag per league {comp_id: country id, 0xFFFF = none} (core/leagueflags.py)
         self.league_flags: dict[int, int] = {}
@@ -1570,6 +1571,8 @@ class PesDatabase:
             c_lo.raw = bytes(buf)
             c_lo.conf = 0
             self.dirty_tables.add("Competition")
+        if c_lo is not None:
+            self.world_conf0.add(lower_cid)  # fl26world.txt line gets conf=0 on save (core/worldconf.py)
         return True
 
     def unlink_promotion_relegation(self, comp_id: int) -> bool:

@@ -5,7 +5,7 @@ import shutil
 import sys
 
 from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
-from . import backup, leagueflags, menuorder
+from . import backup, leagueflags, menuorder, worldconf
 from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
@@ -362,6 +362,12 @@ class EditorSession:
                     flags = leagueflags.install(self.db, self.profile.sider_dir, backup_root=bdir)
                     if flags and written:
                         written.append(flags)
+                except Exception:
+                    pass
+                try:
+                    wc = worldconf.apply(self.db, self.profile.sider_dir, backup_root=bdir)
+                    if wc and written:
+                        written.append(wc)
                 except Exception:
                     pass
                 try:
