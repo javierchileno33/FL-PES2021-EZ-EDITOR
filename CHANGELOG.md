@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.5
+- **Fix starting XIs now orders by line and builds a real bench.** The XI keeps formation-slot order (what the game fields), but each slot now takes the best player *of its line* (GK / DEF / MID / FWD); a player from another line is only used when the line has no one left. The bench (order 11..21) follows the formation: the best spare GK, then as many spare defenders / midfielders / forwards as the XI has in each line (4-3-3 gives 4 DEF, 3 MID, 3 FWD), each line sorted by position; a short line is filled with the best remaining outfielders. The rest of the squad follows grouped by position. Same change in the shared core of EZ MISC. EDITOR. Not verified in game.
+
 ## 0.1.4
 - **Tools menu organised by topic.** Same actions and names, now grouped in submenus: *Teams & Leagues*, *Fixes*, *Sider modules*, *Save files*; *Game & Sider folders (Settings)* and *Language* stay at the top level. Nothing changes in what each tool does.
 

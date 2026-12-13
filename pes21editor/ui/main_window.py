@@ -266,7 +266,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Fix starting XIs",
-            f"{n} teams now list their best XI for their formation first.\n\nSave to write PlayerAssignment.bin.",
+            f"{n} teams now list their best XI (by position, in formation order) and a bench with the best spare GK + defenders/midfielders/forwards matching the formation.\n\nSave to write PlayerAssignment.bin.",
         )
 
     def _fix_new_club_kits(self) -> None:
