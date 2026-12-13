@@ -1556,6 +1556,56 @@ class PesDatabase:
             self.rebuild_indexes()
         return comp
 
+    def replace_league(
+        self,
+        comp_id: int,
+        name: str,
+        team_ids: list[int],
+        remove_from_other_league: bool = True,
+        area: int | None = None,
+        conf: int | None = None,
+    ) -> CompetitionRecord:
+        """PES 2021: reuse a league the game already has (its slot, regulation and fixtures) for another league.
+
+        The plain PES2021.exe only knows its own competitions, so a new comp_id is never shown (and FL's
+        fl26 capacity modules do not apply). Renames it, swaps its clubs (same number of clubs, so its
+        fixture list still fits) and optionally its country/confederation."""
+        comp = self.competitions.get(comp_id)
+        if comp is None or not comp.is_league:
+            raise ValueError(f"League {comp_id} not found")
+        current = list(self.comp_teams.get(comp_id, []))
+        tids = [t for t in dict.fromkeys(team_ids) if t in self.teams]
+        if len(tids) != len(current):
+            raise ValueError(
+                f"{comp.display_name('en') if hasattr(comp, 'display_name') else comp.name} has {len(current)} clubs; "
+                f"pick exactly {len(current)} (you picked {len(tids)})."
+            )
+        self.rename_competition(comp_id, name)
+        incoming = [t for t in tids if t not in current]
+        ousted = [t for t in current if t not in tids]
+        # Swap, entry by entry: an incoming club's place here goes to it, and (when it leaves its old league)
+        # its place there goes to a club ousted from here, so no league of the game is left short of clubs.
+        for new_tid, old_tid in zip(incoming, ousted):
+            here = next(e for e in self.comp_entries if e.comp_id == comp_id and e.team_id == old_tid)
+            other_league = self.team_comp.get(new_tid)
+            if remove_from_other_league and other_league is not None and other_league in self.competitions \
+                    and self.competitions[other_league].is_league:
+                there = next((e for e in self.comp_entries if e.comp_id == other_league and e.team_id == new_tid), None)
+                if there is not None:
+                    there.team_id = old_tid
+            here.team_id = new_tid
+        if area is not None:
+            self.set_competition_area(comp_id, area)
+        if conf is not None and len(comp.raw) == COMP_REC:
+            buf = bytearray(comp.raw)
+            buf[6] = (buf[6] & 0xF0) | (conf & 0x0F)
+            comp.raw = bytes(buf)
+            comp.conf = conf & 0x0F
+            self.dirty_tables.add("Competition")
+        self.dirty_tables.add("CompetitionEntry")
+        self.rebuild_indexes()
+        return comp
+
     def set_competition_area(self, comp_id: int, area: int) -> bool:
         """Set country/flag `area` (0..31) in Competition.bin byte +3 (`area << 3`)."""
         comp = self.competitions.get(comp_id)

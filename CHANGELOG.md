@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9
+- **PES 2021: Teams & Leagues > Replace a league.** The plain PES 2021 exe only shows the competitions it already has, so on the PES 2021 profile the league dialog reuses one of them instead of creating a new competition ID: pick the league to replace (type to search), its new name, country/flag and confederation, and exactly as many clubs as it has (its fixtures stay valid). Clubs taken from another league swap places with the clubs that leave, so no league of the game is left short. Football Life keeps *Create new league*. Checked on the real PES 2021 tables; not yet verified in the game.
+
 ## 0.1.8
 - **PES 2021: the FL26 Sider modules can no longer be installed.** *Add ALL modules*, *New Leagues Engine* and *FL26 pack modules* copy `fl26*.lua/.dll`, which patch `FL_2027.exe` at fixed addresses; on PES 2021 every patch mismatches and the game does not start (seen in `sider.log`: `fl26caps: MISMATCH ...`). They are now disabled in the menu for the PES 2021 profile and refuse to run in a folder that has `PES2021.exe`. If they are already installed, remove the `fl26*`, `flflags` and `flmenuorder` lines from `sider.ini`.
 

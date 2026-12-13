@@ -127,7 +127,8 @@ class MainWindow(QMainWindow):
         m_teams = m_tools.addMenu("Teams && Leagues")
         _add(m_teams, "Team selection: add / remove teams...", lambda: self._open_selection(None))
         _add(m_teams, "Create new team...", self._open_new_team)
-        _add(m_teams, "Create new league...", self._open_new_league)
+        _add(m_teams, "Replace a league (PES 2021)..." if self.session.profile.game_id == "pes2021"
+             else "Create new league...", self._open_new_league)
 
         m_fix = m_tools.addMenu("Fixes")
         _add(m_fix, "Fix starting XIs of all teams (best XI per formation)...", self._fix_starting_elevens)

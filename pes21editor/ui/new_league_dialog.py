@@ -9,6 +9,7 @@ import re
 
 from PIL import Image
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCompleter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -223,6 +224,43 @@ class NewLeagueDialog(QDialog):
         foot.addWidget(btn_cancel)
         root.addLayout(foot)
 
+        # PES 2021: the plain exe only shows the competitions it already has, so a league is made by
+        # reusing one of them (same slot, regulation and number of clubs) instead of a new comp_id.
+        self.replace_mode = session.profile.game_id == "pes2021"
+        if self.replace_mode:
+            self.setWindowTitle("Replace a league (PES 2021)")
+            form.labelForField(self.cmb_tpl).setText("League to replace:")
+            self.cmb_tpl.setEditable(True)
+            self.cmb_tpl.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+            comp = QCompleter(self.cmb_tpl.model(), self.cmb_tpl)
+            comp.setFilterMode(Qt.MatchFlag.MatchContains)
+            comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            self.cmb_tpl.setCompleter(comp)
+            self.cmb_tpl.currentIndexChanged.connect(self._load_replaced)
+            for field in (self.ed_code, link_row, cup_row):
+                lbl = form.labelForField(field)
+                if lbl is not None:
+                    lbl.setVisible(False)
+            for w in (self.ed_code, self.cmb_link_mode, self.chk_cup):
+                w.setVisible(False)
+            for w in (self.cmb_link_target, self.ed_cup_name, self.chk_auto, self.spn_auto):
+                w.setVisible(False)
+            self.lbl_id_hint.setText("PES 2021: the league keeps its slot and its number of clubs; pick exactly that many.")
+            g_in.setTitle("Clubs of the league")
+            btn_create.setText("Replace league")
+            self._load_replaced()
+
+        self._fill_all()
+
+    def _load_replaced(self) -> None:
+        cid = self.cmb_tpl.currentData()
+        if cid is None:
+            return
+        comp = self.session.db.competitions.get(int(cid))
+        self._selected_tids = list(self.session.db.comp_teams.get(int(cid), []))
+        if comp is not None and not self.ed_name.text().strip():
+            self.ed_name.setText(comp.display_name(get_language()))
+        self._fill_in()
         self._fill_all()
 
     def _mark_code_manual(self) -> None:
@@ -314,6 +352,9 @@ class NewLeagueDialog(QDialog):
         if not nm:
             QMessageBox.warning(self, "Create new league", "Enter a league name.")
             return
+        if getattr(self, "replace_mode", False):
+            self._replace(nm)
+            return
         code = self.ed_code.text().strip() or nm
         conf = int(self.cmb_conf.currentData() or 2)
         tpl_cid = self.cmb_tpl.currentData()
@@ -385,3 +426,29 @@ class NewLeagueDialog(QDialog):
             self.accept()
         except Exception as exc:
             QMessageBox.critical(self, "Create new league", str(exc))
+
+    def _replace(self, nm: str) -> None:
+        cid = self.cmb_tpl.currentData()
+        if cid is None:
+            QMessageBox.warning(self, "Replace a league", "Pick the league to replace.")
+            return
+        try:
+            comp = self.session.db.replace_league(
+                int(cid), nm, list(self._selected_tids),
+                remove_from_other_league=self.chk_move.isChecked(),
+                area=int(self.cmb_area.currentData()) if self.cmb_area.currentData() is not None else None,
+                conf=int(self.cmb_conf.currentData()) if self.cmb_conf.currentData() is not None else None,
+            )
+            self.created_cid = comp.id
+            if self._logo_path and self.session.profile.output_livecpk_dir():
+                out_root = self.session.profile.output_livecpk_dir()
+                bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
+                team_io.import_comp_logo(out_root, comp.id, self._logo_path, backup_root=bdir)
+                self.session.game_files.invalidate_comp_logo(comp.id)
+            QMessageBox.information(
+                self, "Replace a league",
+                f"League ID {comp.id} is now '{nm}' with {len(self._selected_tids)} clubs.\n"
+                "Press File > Save to write it to Sider livecpk.")
+            self.accept()
+        except Exception as exc:
+            QMessageBox.critical(self, "Replace a league", str(exc))
