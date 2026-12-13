@@ -29,6 +29,8 @@ def install_fl27_leagues_engine(sider_dir: str, backup_root: str | None = None) 
     """Install Matozanato's MIT-licensed FL 2027 Sider Lua capacity modules into `sider_dir\\modules`
     and register them in `sider.ini` (with automatic backup).
     """
+    if os.path.isfile(os.path.join(sider_dir or "", "PES2021.exe")):
+        raise ValueError("The FL26 modules patch FL_2027.exe and stop PES 2021 from starting; they are not installed on PES 2021.")
     if not sider_dir or not os.path.isdir(sider_dir):
         raise ValueError("Sider folder not configured or does not exist.")
     src_dir = os.path.join(_resources_dir(), "sider_fl27")
@@ -95,6 +97,8 @@ def install_fl27_pack_modules(sider_dir: str, backup_root: str | None = None) ->
     sider.ini, and skips `fl26regs600` / `fl26slots250` when `fl26regs2000` / `fl26slots465` are
     registered (they do the same with a larger capacity). Returns (files copied, modules registered).
     """
+    if os.path.isfile(os.path.join(sider_dir or "", "PES2021.exe")):
+        raise ValueError("The FL26 modules patch FL_2027.exe and stop PES 2021 from starting; they are not installed on PES 2021.")
     if not sider_dir or not os.path.isdir(sider_dir):
         raise ValueError("Sider folder not configured or does not exist.")
     src_dir = os.path.join(_resources_dir(), "sider_pack")

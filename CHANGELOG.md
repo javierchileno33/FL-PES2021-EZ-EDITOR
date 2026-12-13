@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.8
+- **PES 2021: the FL26 Sider modules can no longer be installed.** *Add ALL modules*, *New Leagues Engine* and *FL26 pack modules* copy `fl26*.lua/.dll`, which patch `FL_2027.exe` at fixed addresses; on PES 2021 every patch mismatches and the game does not start (seen in `sider.log`: `fl26caps: MISMATCH ...`). They are now disabled in the menu for the PES 2021 profile and refuse to run in a folder that has `PES2021.exe`. If they are already installed, remove the `fl26*`, `flflags` and `flmenuorder` lines from `sider.ini`.
+
 ## 0.1.7
 - **eFootball PES 2021 can now be opened from the game selector** (it was locked as "Coming next"). Beta: it reads the pesdb tables (Data\\dt00) and saves to `livecpk\\PES21EditorAIo` through Sider. Verified in game: a team-name change. For plain PES 2021 the Sider folder is the game folder itself (Sider sits next to `PES2021.exe`); use Tools > Sider modules > Install Sider itself first. Not yet verified: EDIT00000000 saving, kits, faces.
 

@@ -136,10 +136,17 @@ class MainWindow(QMainWindow):
         m_mods = m_tools.addMenu("Sider modules")
         _add(m_mods, "Install Sider itself (PES 2021)...", self._install_sider_app)
         m_mods.addSeparator()
-        _add(m_mods, "Add ALL modules (engine + FL26 pack + flags + menu order + kits)...", self._install_all_modules)
+        fl_only = self.session.profile.game_id == "pes2021"
+        fl_acts = [
+            _add(m_mods, "Add ALL modules (engine + FL26 pack + flags + menu order + kits)...", self._install_all_modules),
+        ]
         m_mods.addSeparator()
-        _add(m_mods, "Install FL 2027 New Leagues Engine (Sider Lua)...", self._install_fl27_engine)
-        _add(m_mods, "Install FL26 pack modules (all fl26*.lua / .dll)...", self._install_fl27_pack)
+        fl_acts.append(_add(m_mods, "Install FL 2027 New Leagues Engine (Sider Lua)...", self._install_fl27_engine))
+        fl_acts.append(_add(m_mods, "Install FL26 pack modules (all fl26*.lua / .dll)...", self._install_fl27_pack))
+        if fl_only:  # these patch FL_2027.exe: on PES 2021 they stop the game from starting
+            for _act in fl_acts:
+                _act.setEnabled(False)
+                _act.setToolTip("Football Life only: these modules patch FL_2027.exe and break PES 2021.")
 
         m_saves = m_tools.addMenu("Save files")
         _add(m_saves, "Decrypt a save file...", self._decrypt_save)
