@@ -134,6 +134,8 @@ class MainWindow(QMainWindow):
         _add(m_fix, "Fix kits of new clubs (UniformParameter.bin)...", self._fix_new_club_kits)
 
         m_mods = m_tools.addMenu("Sider modules")
+        _add(m_mods, "Install Sider itself (PES 2021)...", self._install_sider_app)
+        m_mods.addSeparator()
         _add(m_mods, "Add ALL modules (engine + FL26 pack + flags + menu order + kits)...", self._install_all_modules)
         m_mods.addSeparator()
         _add(m_mods, "Install FL 2027 New Leagues Engine (Sider Lua)...", self._install_fl27_engine)
@@ -295,6 +297,33 @@ class MainWindow(QMainWindow):
             msg = "Every club with Kitserver kits is already registered in UniformParameter.bin."
         self.statusBar().showMessage(msg.splitlines()[0])
         QMessageBox.information(self, "Fix kits", msg)
+
+    def _install_sider_app(self) -> None:
+        """PES 2021 only: put sider.exe / sider.dll / sider.ini next to PES2021.exe (FL already has its own)."""
+        from ..config import BACKUP_DIR
+        from ..core.siderinstall import SIDER_VERSION, install_sider, is_sider_installed
+        gdir = self.session.profile.game_dir
+        if self.session.profile.game_id != "pes2021" or not gdir or not os.path.isfile(os.path.join(gdir, "PES2021.exe")):
+            QMessageBox.information(
+                self, "Install Sider",
+                "This installs Sider next to PES2021.exe. Pick the PES 2021 profile first (Football Life already "
+                "has its own Sider in SiderAddons).")
+            return
+        if is_sider_installed(gdir):
+            QMessageBox.information(self, "Install Sider", f"Sider is already installed in:\n{gdir}")
+            return
+        ans = QMessageBox.question(
+            self, "Install Sider",
+            f"Download the official Sider {SIDER_VERSION} (github.com/pes-modding/sider7, by juce) and copy "
+            f"sider.exe, sider.dll, sider.ini and gamepad.ini into:\n{gdir}\n\nData and download are never touched. "
+            "Existing files are not overwritten. Then start the game with sider.exe.")
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            written = install_sider(gdir, backup_root=os.path.join(BACKUP_DIR, "pes2021"))
+            QMessageBox.information(self, "Install Sider", "Installed: " + ", ".join(written) + "\n\nStart the game with sider.exe.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Install Sider", str(exc))
 
     def _install_fl27_pack(self) -> None:
         sdir = self.session.profile.sider_dir

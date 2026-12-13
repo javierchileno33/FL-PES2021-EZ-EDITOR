@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.6
+- **Tools > Sider modules > Install Sider itself (PES 2021).** A plain PES 2021 has no Sider (Football Life ships its own). The new action downloads the official Sider 7.4.1 (pes-modding/sider7, by juce) and copies `sider.exe`, `sider.dll`, `sider.ini`, `gamepad.ini` and `toggle.wav` next to `PES2021.exe`, plus empty `modules`, `livecpk` and `content` folders. Nothing existing is overwritten; `Data` and `download` are never touched. Verified on a PES 2021 install (Sider loads, hooks the game, rewrites UniformParameter); the button itself is not yet tried in the app.
+
 ## 0.1.5
 - **Fix starting XIs now orders by line and builds a real bench.** The XI keeps formation-slot order (what the game fields), but each slot now takes the best player *of its line* (GK / DEF / MID / FWD); a player from another line is only used when the line has no one left. The bench (order 11..21) follows the formation: the best spare GK, then as many spare defenders / midfielders / forwards as the XI has in each line (4-3-3 gives 4 DEF, 3 MID, 3 FWD), each line sorted by position; a short line is filled with the best remaining outfielders. The rest of the squad follows grouped by position. Same change in the shared core of EZ MISC. EDITOR. Not verified in game.
 
