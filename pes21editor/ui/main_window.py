@@ -149,6 +149,9 @@ class MainWindow(QMainWindow):
                 _act.setEnabled(False)
                 _act.setToolTip("Football Life only: these modules patch FL_2027.exe and break PES 2021.")
 
+        m_rules = m_tools.addMenu("Match rules")
+        _add(m_rules, "Substitutions per team (5 by default)...", self._open_subs_rule)
+
         m_saves = m_tools.addMenu("Save files")
         _add(m_saves, "Decrypt a save file...", self._decrypt_save)
         _add(m_saves, "Encrypt a save file...", self._encrypt_save)
@@ -434,6 +437,16 @@ class MainWindow(QMainWindow):
             )
         except Exception as exc:
             QMessageBox.critical(self, "FL 2027 Engine", str(exc))
+
+    def _open_subs_rule(self) -> None:
+        from ..config import BACKUP_DIR
+        from .subs_dialog import SubsRuleDialog
+
+        sdir = self.session.profile.sider_dir
+        if not sdir or not os.path.isdir(sdir):
+            QMessageBox.warning(self, "Substitutions", "Configure SiderAddons folder first in Tools > Settings.")
+            return
+        SubsRuleDialog(sdir, os.path.join(BACKUP_DIR, self.session.profile.game_id), self).exec()
 
     def _save_livecpk(self) -> None:
         try:

@@ -11,7 +11,7 @@ Download the ready-to-run Windows executable (`EZ.EDITOR.<ver>.exe`) from **[Rel
 - **Transfers tab**: two side-by-side panels (`<Free agents>`, `<All players>`, or any team) with `>>`, `<<`, `<->`, and `Release` buttons.
 - **Cups tab**: edit domestic, continental, and international cups, their `emblemLc` PNG logos, and participant teams (`CompetitionEntry.bin`).
 - **Dedicated Kits window (`Kits...`) & Squad/Tactics dialog**: per-team Kits window with **Game kits (CPK/livecpk)** and **Sider kits (`content/kits`)** tabs + 2D front/back & UV preview + PNG/FTEX import; interactive 2D drag-and-drop tactical pitch.
-- **Tools**: **Team selection: add / remove teams...**, **Create new team...**, and **Decrypt / Encrypt a save file...** (`EDIT00000000` / `SYSTEM00000000`).
+- **Tools**: **Team selection: add / remove teams...**, **Create new team...**, and **Decrypt / Encrypt a save file...** (`EDIT00000000` / `SYSTEM00000000`). **Match rules > Substitutions per team** (Sider module `ezsubs.lua`, 5 changes per team by default).
 - **Safe hybrid saving**: never modifies original `.cpk` files; writes to `SiderAddons\livecpk\PES21EditorAIo` and/or re-encrypts `EDIT00000000`, always creating dated backups before overwriting.
 
 ## Run from Source
