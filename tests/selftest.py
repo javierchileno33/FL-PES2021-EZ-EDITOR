@@ -351,8 +351,26 @@ def test_gui_offscreen() -> None:
     print("[OK] PySide6 offscreen GUI instantiation (MainWindow 3 tabs, LeaguePanel, Transfers, Cups, Kits, Squad, Player, Selection, NewTeam, Settings)")
 
 
+def test_team_license_flag() -> None:
+    """Fake clubs (Team.bin +0x54 = 0x04, e.g. Ceres Negros 200) get licensed (0x0F) when edited."""
+    from pes21editor.core.pesdb import T_REC, TeamRecord
+
+    raw = bytearray(T_REC)
+    raw[0x08:0x0C] = (200).to_bytes(4, "little")
+    raw[0x54] = 0x04
+    t = TeamRecord.from_bytes(bytes(raw))
+    assert not t.licensed
+    t.licensed = True
+    b = t.to_bytes()
+    assert b[0x54] == 0x0F and TeamRecord.from_bytes(b).licensed
+    raw[0x54] = 0x0C  # Classics clubs: real crest, still licensed for kits.lua
+    assert TeamRecord.from_bytes(bytes(raw)).licensed
+    print("[OK] Team license flag (+0x54)")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
+    test_team_license_flag()
     test_uniparam_kit_registration()
     if "--ci" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"

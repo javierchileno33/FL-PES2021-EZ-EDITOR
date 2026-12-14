@@ -99,7 +99,7 @@ class NewTeamDialog(QDialog):
                     img = Image.open(io.BytesIO(emblem_raw))
                     flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
                     os.makedirs(flag_dir, exist_ok=True)
-                    for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
+                    for suffix, sz in team_io.EMBLEM_SIZES:
                         team_io.fit_emblem_png(img, sz).save(
                             os.path.join(flag_dir, f"e_{new_team.id:06d}{suffix}"), "PNG"
                         )

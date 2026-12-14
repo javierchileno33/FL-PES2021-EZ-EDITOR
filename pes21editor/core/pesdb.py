@@ -15,6 +15,9 @@ import numpy as np
 
 P_REC = 312
 T_REC = 1532
+TEAM_LICENSE_OFF = 0x54
+TEAM_LICENSED = 0x0F
+TEAM_UNLICENSED = 0x04
 A_REC = 16
 C_REC = 1420
 COMP_REC = 36
@@ -439,6 +442,17 @@ class TeamRecord:
     @property
     def team_id(self) -> int:
         return self.id
+
+    @property
+    def licensed(self) -> bool:
+        """Byte ``+0x54``: licensed clubs have ``0x0F``.  Fake clubs (e.g. Ceres Negros, id 200) have
+        ``0x04`` (or ``0x00``): the game then shows their fake crest ``e_<id>_f*.png`` instead of
+        ``e_<id>_r*.png`` and Sider's kits.lua drops their Kitserver kits ("unlicensed")."""
+        return bool(self.raw[TEAM_LICENSE_OFF] & 0x08) and self.raw[TEAM_LICENSE_OFF] != TEAM_UNLICENSED
+
+    @licensed.setter
+    def licensed(self, value: bool) -> None:
+        self.raw[TEAM_LICENSE_OFF] = TEAM_LICENSED if value else TEAM_UNLICENSED
 
     @team_id.setter
     def team_id(self, value: int) -> None:
@@ -1400,6 +1414,7 @@ class PesDatabase:
         new_team.id = new_tid
         new_team.name = name.strip()
         new_team.short_name = short_name.strip().upper()[:3]
+        new_team.licensed = True  # a clone of a fake club would keep its fake crest and lose its kits
         new_team.dirty = True
         self.teams[new_tid] = new_team
         self._team_order.append(new_tid)

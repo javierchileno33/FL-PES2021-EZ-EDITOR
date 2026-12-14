@@ -146,6 +146,11 @@ class UniformParameter:
     def has_team(self, tid: int) -> bool:
         return bool(self.team_entries(tid))
 
+    def has_real_kits(self, tid: int) -> bool:
+        """True if ``tid`` has 120-byte ``*_realUni`` definitions.  Fake clubs only have the
+        96-byte plain ones (``200_DEF_1st.bin``) and Sider's ``ctx.kits.get`` does not count them."""
+        return any(k.endswith("_realUni") for k in self.team_entries(tid))
+
     def set_team(self, tid: int, blobs: dict[str, bytes]) -> None:
         """Replace every entry of ``tid`` with ``blobs`` ({kind: blob}), appended in engine order."""
         stem = kit_key(tid)[1]

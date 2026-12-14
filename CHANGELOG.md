@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.10
+- **Fake clubs turned into real ones now show their crest and kits.** Some clubs of the game are "fake" (unlicensed), e.g. Ceres Negros (id 200), Zalgiris Vilnius, Zamora FC: `Team.bin +0x54` is `0x04` instead of `0x0F`. For them the game draws the fake crest `e_<id>_f*.png` (not the imported `e_<id>_r*.png`), and Sider's `kits.lua` drops their Kitserver kits ("Team 200 is in the map, but it is unlicensed"). Renaming such a club or importing its crest now marks it as licensed (`0x0F`, written on File > Save) and registers real kit definitions (`*_realUni`, from its Kitserver folder in `map.txt` if it has one) in `UniformParameter.bin`; the fake clubs only had 96-byte plain ones. New checkbox *Licensed club* in Team details. Imported crests are also written with the `_f` names, and new teams are always created licensed. Not yet verified in game.
+
 ## 0.1.9
 - **PES 2021: Teams & Leagues > Replace a league.** The plain PES 2021 exe only shows the competitions it already has, so on the PES 2021 profile the league dialog reuses one of them instead of creating a new competition ID: pick the league to replace (type to search), its new name, country/flag and confederation, and exactly as many clubs as it has (its fixtures stay valid). Clubs taken from another league swap places with the clubs that leave, so no league of the game is left short. Football Life keeps *Create new league*. Checked on the real PES 2021 tables; not yet verified in the game.
 

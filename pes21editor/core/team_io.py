@@ -31,18 +31,28 @@ def fit_emblem_png(img: Image.Image, size: int) -> Image.Image:
     return canvas
 
 
+# Real crest names, then the fake-crest names an unlicensed club (Team.bin +0x54 = 0x04) is drawn with.
+EMBLEM_SIZES = (
+    ("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128),
+    ("_f_ll.png", 512), ("_f_l.png", 256), ("_f.png", 128),
+)
+
+
 def import_team_emblem(
     out_root: str,
     team_id: int,
     src_img_path: str,
     backup_root: str | None = None,
 ) -> list[str]:
-    """Write team emblem PNGs (`e_XXXXXX_r_l.png`, `_r_ll.png`, `_r.png`) into livecpk output root."""
+    """Write team emblem PNGs (`e_XXXXXX_r_l.png`, `_r_ll.png`, `_r.png`) into livecpk output root.
+
+    Also writes the fake-crest names (`_f_ll`, `_f_l`, `_f`): an unlicensed club (Team.bin +0x54 = 0x04)
+    is drawn with those, so the new crest shows even if the club is still marked as fake."""
     img = Image.open(src_img_path)
     flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
     os.makedirs(flag_dir, exist_ok=True)
     written: list[str] = []
-    for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
+    for suffix, sz in EMBLEM_SIZES:
         dst = os.path.join(flag_dir, f"e_{team_id:06d}{suffix}")
         if os.path.isfile(dst):
             backup.make_backup(dst, backup_root)
@@ -56,7 +66,7 @@ def restore_team_emblem(out_root: str, team_id: int, backup_root: str | None = N
     """Remove editor emblem overrides in `out_root` so original CPK/Sider emblem takes effect."""
     flag_dir = os.path.join(out_root, "common", "render", "symbol", "flag")
     removed: list[str] = []
-    for suffix in ("_r_ll.png", "_r_l.png", "_r.png", "_r_w_l.png", "_r_w.png", "_f_l.png", "_f.png"):
+    for suffix in ("_r_ll.png", "_r_l.png", "_r.png", "_r_w_l.png", "_r_w.png", "_f_ll.png", "_f_l.png", "_f.png"):
         dst = os.path.join(flag_dir, f"e_{team_id:06d}{suffix}")
         if os.path.isfile(dst):
             backup.make_backup(dst, backup_root)
@@ -244,6 +254,10 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         team.name = payload["name"]
     if payload.get("short_name"):
         team.short_name = payload["short_name"][:3].upper()
+    if payload.get("name") and not team.licensed:
+        # Importing a real club over a fake one (e.g. Ceres Negros): make it licensed, otherwise
+        # the game keeps the fake crest and kits.lua drops its Kitserver kits.
+        team.licensed = True
     if "stadium_id" in payload:
         team.stadium_id = int(payload["stadium_id"])
     session.mark_team_modified(team_id)
@@ -301,7 +315,7 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         img = Image.open(io.BytesIO(emblem_bytes))
         flag_dir = os.path.join(session.profile.output_livecpk_dir(), "common", "render", "symbol", "flag")
         os.makedirs(flag_dir, exist_ok=True)
-        for suffix, sz in (("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128)):
+        for suffix, sz in EMBLEM_SIZES:
             fit_emblem_png(img, sz).save(os.path.join(flag_dir, f"e_{team_id:06d}{suffix}"), "PNG")
         session.game_files.invalidate_crest(team_id)
         emblem_written = True

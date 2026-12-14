@@ -11,6 +11,7 @@ from PIL import Image
 from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -34,7 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import BACKUP_DIR, CACHE_DIR
-from ..core import ftex, team_io
+from ..core import ftex, kitreg, team_io
 from ..core.session import EditorSession
 from ..i18n import get_language
 from .league_panel import LeaguePanel, _ClubPickDialog
@@ -212,6 +213,14 @@ class TeamsTab(QWidget):
         self.cmb_stadium.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         stad_row.addWidget(self.cmb_stadium, 1)
         i_lay.addLayout(stad_row)
+
+        self.chk_licensed = QCheckBox("Licensed club (real crest and kits)")
+        self.chk_licensed.setToolTip(
+            "Team.bin flag +0x54. Fake clubs (Ceres Negros, Zamora FC...) are unlicensed: the game shows\n"
+            "their fake crest and Sider drops their Kitserver kits. Tick it when you turn one into a real club."
+        )
+        self.chk_licensed.toggled.connect(self._on_licensed_toggled)
+        i_lay.addWidget(self.chk_licensed)
 
         io_row = QHBoxLayout()
         self.btn_exp_team = QPushButton("Export team...")
@@ -517,6 +526,10 @@ class TeamsTab(QWidget):
         squad = db.team_squads.get(tid, [])
         self.lbl_info.setText(f"ID: {tid}   |   League: {cname}   |   Squad: {len(squad)} players")
 
+        self.chk_licensed.blockSignals(True)
+        self.chk_licensed.setChecked(team.licensed)
+        self.chk_licensed.blockSignals(False)
+
         sidx = self.cmb_stadium.findData(team.stadium_id)
         if sidx >= 0:
             self.cmb_stadium.setCurrentIndex(sidx)
@@ -585,16 +598,44 @@ class TeamsTab(QWidget):
         nm = self.ed_name.text().strip()
         if not nm:
             return
+        renamed_fake = nm != team.name and not team.licensed
         team.name = nm
         team.short_name = self.ed_short.text().strip().upper()[:3]
         sid = self.cmb_stadium.currentData()
         if sid is not None:
             team.stadium_id = int(sid)
         self.session.mark_team_modified(self._current_tid)
+        if renamed_fake:
+            self._make_licensed(self._current_tid)
         it = self._team_items.get(self._current_tid)
         if it is not None:
             it.setText(f"    {team.name}   ({team.id})")
         self._show_team(self._current_tid)
+        self.data_changed.emit()
+        if renamed_fake:
+            QMessageBox.information(
+                self, "Apply",
+                f"{team.name} was a fake (unlicensed) club. It is now marked as licensed so the game uses "
+                "its real crest and its kits.\n\nPress File > Save to write it.",
+            )
+
+    def _make_licensed(self, tid: int) -> None:
+        try:
+            kitreg.license_team(self.session, tid)
+        except Exception as exc:  # kits registration is best effort; the flag is already set
+            QMessageBox.warning(self, "Licensed club", f"Kits could not be registered: {exc}")
+
+    def _on_licensed_toggled(self, checked: bool) -> None:
+        if self._current_tid is None:
+            return
+        team = self.session.db.teams.get(self._current_tid)
+        if team is None or team.licensed == checked:
+            return
+        if checked:
+            self._make_licensed(self._current_tid)
+        else:
+            team.licensed = False
+            self.session.mark_team_modified(self._current_tid)
         self.data_changed.emit()
 
     def _open_tactics(self) -> None:
@@ -854,15 +895,24 @@ class TeamsTab(QWidget):
             return
         bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
         written = team_io.import_team_emblem(out_root, self._current_tid, src, backup_root=bdir)
+        team = self.session.db.teams.get(self._current_tid)
+        licensed_now = team is not None and not team.licensed
+        if licensed_now:
+            self._make_licensed(self._current_tid)
+            self.data_changed.emit()
         self.session.game_files.invalidate_crest(self._current_tid)
         if out_root not in self.session.game_files.roots:
             self.session.game_files.roots.insert(0, out_root)
         self._icon_cache.pop(self._current_tid, None)
         self._show_team(self._current_tid)
         self._start_crest_loader()
-        QMessageBox.information(
-            self, "Import PNG", f"Emblem imported ({len(written)} sizes written to livecpk)."
-        )
+        msg = f"Emblem imported ({len(written)} files written to livecpk)."
+        if licensed_now:
+            msg += (
+                "\n\nThis was a fake (unlicensed) club: it is now marked as licensed so the game shows "
+                "this crest and its kits. Press File > Save to write it."
+            )
+        QMessageBox.information(self, "Import PNG", msg)
 
     def _restore_emblem(self) -> None:
         if self._current_tid is None:

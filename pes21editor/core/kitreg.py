@@ -310,7 +310,7 @@ def ensure_registered(session, tid: int, sider_folder: str | None = None) -> lis
     """Register ``tid`` if UniformParameter.bin has no entry for it. Uses the club's Kitserver
     textures when available, else lends the template kit (Kitserver then replaces it in game)."""
     up = load_uniparam(session)
-    if up.has_team(tid):
+    if up.has_real_kits(tid):
         return []
     slots = read_sider_slots(sider_folder) if sider_folder else {}
     if slots:
@@ -349,8 +349,30 @@ def repair_all(session, only_in_db: bool = True) -> list[int]:
     for tid, folder in sorted(session.kits.sider_map.items()):
         if only_in_db and tid not in session.db.teams:
             continue
-        if up.has_team(tid):
+        if up.has_real_kits(tid):
             continue
         ensure_registered(session, tid, folder)
         fixed.append(tid)
     return fixed
+
+
+def license_team(session, tid: int) -> list[str]:
+    """Turn a fake/unlicensed club (Team.bin ``+0x54`` = 0x04, e.g. Ceres Negros 200) into a licensed
+    one, so the game shows its real crest (``e_<id>_r*.png``) and kits.lua keeps its Kitserver kits.
+    Marks Team.bin dirty (written on File > Save) and registers real kit definitions right away."""
+    team = session.db.teams.get(tid)
+    if team is None:
+        return []
+    if not team.licensed:
+        team.licensed = True
+        session.mark_team_modified(tid)
+    folder = None
+    try:
+        session.kits.refresh_sider_map()
+        folder = getattr(session.kits, "sider_map", {}).get(tid)
+    except Exception:
+        pass
+    try:
+        return ensure_registered(session, tid, folder)
+    except (FileNotFoundError, ValueError):
+        return []
