@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
         m_teams = m_tools.addMenu("Teams && Leagues")
         _add(m_teams, "Team selection: add / remove teams...", lambda: self._open_selection(None))
         _add(m_teams, "Create new team...", self._open_new_team)
+        _add(m_teams, "Rebalance team ratings (star level)...", self._open_rebalance)
         _add(m_teams, "Replace a league (PES 2021)..." if self.session.profile.game_id == "pes2021"
              else "Create new league...", self._open_new_league)
 
@@ -247,6 +248,16 @@ class MainWindow(QMainWindow):
     def _open_new_team(self) -> None:
         dlg = NewTeamDialog(self.session, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.teams_tab.refresh()
+            self.transfers_tab.refresh()
+            self._update_title_and_status()
+
+    def _open_rebalance(self) -> None:
+        from .rebalance_dialog import RebalanceDialog
+
+        dlg = RebalanceDialog(self.session, self)
+        dlg.exec()
+        if dlg.changed:
             self.teams_tab.refresh()
             self.transfers_tab.refresh()
             self._update_title_and_status()

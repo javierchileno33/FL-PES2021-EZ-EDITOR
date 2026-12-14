@@ -1038,6 +1038,79 @@ class PesDatabase:
             self.dirty_tables.add("PlayerAssignment")
         return changed
 
+    # --- Team strength (star rating) ---
+
+    def team_level(self, team_id: int) -> float:
+        """Average overall of the team's 11 best players: the in-game star rating follows the squad."""
+        ovrs = sorted(
+            (self.players[a.player_id].overall() for a in self.team_squads.get(team_id, [])
+             if a.player_id in self.players),
+            reverse=True,
+        )[:11]
+        return sum(ovrs) / len(ovrs) if ovrs else 0.0
+
+    def league_levels(self, comp_id: int) -> list[tuple[int, float]]:
+        """`(team_id, team_level)` for every club in a competition, strongest first."""
+        rows = [(tid, self.team_level(tid)) for tid in self.comp_teams.get(comp_id, []) if tid in self.teams]
+        return sorted(rows, key=lambda r: -r[1])
+
+    def rebalance_team(self, team_id: int, target: float, apply: bool = True) -> list[tuple[int, int, int]]:
+        """Shift every ability of the team's players by the same amount so `team_level` lands on `target`.
+
+        Relative strengths inside the squad are kept (a +/-N shift of all 25 abilities moves each
+        overall by about N). Abilities stay in 40..99. Players who also belong to another club are
+        left alone (their stats are shared). Returns `(player_id, old_ovr, new_ovr)` per changed player.
+        """
+        squad = [a.player_id for a in self.team_squads.get(team_id, []) if a.player_id in self.players]
+        own = [pid for pid in squad
+               if all(t == team_id or self._is_national_team(t) for t in self.player_teams.get(pid, [team_id]))]
+        if not own:
+            return []
+        base = {pid: list(self.players[pid].abil) for pid in own}
+        old = {pid: self.players[pid].overall() for pid in own}
+
+        def level_with(shift: int) -> float:
+            ovrs = []
+            for pid in squad:
+                p = self.players[pid]
+                if pid in base:
+                    saved = p.abil
+                    p.abil = [max(40, min(99, v + shift)) for v in base[pid]]
+                    ovrs.append(p.overall())
+                    p.abil = saved
+                else:
+                    ovrs.append(p.overall())
+            ovrs.sort(reverse=True)
+            ovrs = ovrs[:11]
+            return sum(ovrs) / len(ovrs) if ovrs else 0.0
+
+        shift = int(round(target - self.team_level(team_id)))
+        best = shift
+        best_err = abs(level_with(shift) - target)
+        for s in (shift - 2, shift - 1, shift + 1, shift + 2):
+            err = abs(level_with(s) - target)
+            if err < best_err:
+                best, best_err = s, err
+        changes = []
+        for pid in own:
+            new_abil = [max(40, min(99, v + best)) for v in base[pid]]
+            p = self.players[pid]
+            saved = p.abil
+            p.abil = new_abil
+            new_ovr = p.overall()
+            if not apply:
+                p.abil = saved
+            elif new_abil != base[pid]:
+                self.mark_player_dirty(pid)
+            if new_abil != base[pid]:
+                changes.append((pid, old[pid], new_ovr))
+        return changes
+
+    def _is_national_team(self, team_id: int) -> bool:
+        cid = self.team_comp.get(team_id)
+        comp = self.competitions.get(cid) if cid is not None else None
+        return bool(comp is not None and comp.is_national_group)
+
     # --- Mutations ---
 
     def mark_team_dirty(self, team_id: int) -> None:
