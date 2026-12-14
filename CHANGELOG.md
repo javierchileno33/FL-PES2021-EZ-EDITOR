@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.11
+- **Tools > Teams & Leagues > Rebalance team ratings (star level).** The stars a club gets in the game follow its squad (average overall of its best 11). A club filled with players that FL rates for a higher division ends up too strong: Atletico Colina (id 200, third tier in Chile) had a best-11 average of 74.4, above almost all of Primera B (71.4 to 74.6, average 73.1; Primera average 77.1). Pick the club (type to search), a reference league and how many divisions below it the club plays (about 4 points per division, measured on the Chilean leagues): the dialog previews each player's OVR before and after, and Apply moves every ability of the club's own players by the same amount (relative strengths kept, abilities stay in 40..99). Players who also belong to another club are left alone. Save writes Player.bin. Not yet verified in game.
+
 ## 0.1.10
 - **Fake clubs turned into real ones now show their crest and kits.** Some clubs of the game are "fake" (unlicensed), e.g. Ceres Negros (id 200), Zalgiris Vilnius, Zamora FC: `Team.bin +0x54` is `0x04` instead of `0x0F`. For them the game draws the fake crest `e_<id>_f*.png` (not the imported `e_<id>_r*.png`), and Sider's `kits.lua` drops their Kitserver kits ("Team 200 is in the map, but it is unlicensed"). Renaming such a club or importing its crest now marks it as licensed (`0x0F`, written on File > Save) and registers real kit definitions (`*_realUni`, from its Kitserver folder in `map.txt` if it has one) in `UniformParameter.bin`; the fake clubs only had 96-byte plain ones. New checkbox *Licensed club* in Team details. Imported crests are also written with the `_f` names, and new teams are always created licensed. Not yet verified in game.
 
