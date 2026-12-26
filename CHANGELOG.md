@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.14
+- **Teams & Leagues: "Other / Unassigned" is now ordered.** It was one long A-Z list mixing national teams, clubs of every country and the classic / special teams. Now it shows *National teams* first, then *Clubs · <country>* groups (countries A-Z, teams A-Z inside each). The country comes from `Team.bin +0x46` (9 bits from bit 2; it matches the squad's main nationality for 711 of 759 FL 2027 teams) and national teams from `Team.bin +0x47` bit 7 (set on every national team and no club), or a team named like its own country. The search box also finds teams by their country name. Only the list changes: nothing is written to the game files. Not yet verified in the app.
+
 ## 0.1.13
 - Release that joins 0.1.11 (*Rebalance team ratings*, until now only on its branch) and 0.1.12 (*Substitutions per team*). 5 substitutions verified in game (FL 2027, 2026-12-14).
 
