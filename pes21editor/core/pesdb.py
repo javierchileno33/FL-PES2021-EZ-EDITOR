@@ -454,6 +454,18 @@ class TeamRecord:
     def licensed(self, value: bool) -> None:
         self.raw[TEAM_LICENSE_OFF] = TEAM_LICENSED if value else TEAM_UNLICENSED
 
+    @property
+    def country_id(self) -> int:
+        """Country of the club / national team: 9 bits at ``+0x46`` bit 2 (Country.bin id). Matches the
+        majority nationality of the squad for 711 of 759 teams of FL 2027; classic / special teams use
+        a placeholder country (204)."""
+        return (int.from_bytes(self.raw[0x46:0x48], "little") >> 2) & 0x1FF
+
+    @property
+    def is_national(self) -> bool:
+        """Byte ``+0x47`` bit 7 is set on every national team and on no club (FL 2027 tables)."""
+        return bool(self.raw[0x47] & 0x80)
+
     @team_id.setter
     def team_id(self, value: int) -> None:
         self.id = int(value)

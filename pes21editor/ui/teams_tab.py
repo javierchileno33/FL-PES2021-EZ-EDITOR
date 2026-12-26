@@ -438,27 +438,57 @@ class TeamsTab(QWidget):
                 self.lst.addItem(it)
                 self._team_items[t.id] = it
 
-        # Unassigned teams
+        # Unassigned teams: national teams first, then clubs grouped by country (A-Z), each A-Z.
+        def _country(t) -> str:
+            return db.country_name(t.country_id) or f"Country #{t.country_id}"
+
         others = [
             t for tid, t in db.teams.items()
-            if tid not in shown_tids and (not q or q in t.name.lower() or q == str(tid))
+            if tid not in shown_tids
+            and (not q or q in t.name.lower() or q == str(tid) or q in _country(t).lower())
         ]
         if others:
-            others.sort(key=lambda t: t.name.lower())
             hdr = QListWidgetItem(f" Other / Unassigned  ({len(others)})")
             hdr.setFont(header_font)
             hdr.setBackground(header_bg)
             hdr.setData(ROLE_KIND, "other")
             hdr.setData(ROLE_ID, -1)
             self.lst.addItem(hdr)
+
+            sub_font = QFont()
+            sub_font.setBold(True)
+            sub_fg = QBrush(QColor(70, 90, 130))
+            def _is_nat(t) -> bool:
+                # Flag bit, or a team named like its own country (a few national teams lack the bit)
+                return t.is_national or t.name.lower() == db.country_name(t.country_id).lower()
+
+            nationals = sorted((t for t in others if _is_nat(t)), key=lambda t: t.name.lower())
+            by_country: dict[str, list] = {}
+            cid_of: dict[str, int] = {}
             for t in others:
-                it = QListWidgetItem(f"    {t.name}   ({t.id})")
-                it.setData(ROLE_KIND, "team")
-                it.setData(ROLE_ID, t.id)
-                if t.id in self._icon_cache:
-                    it.setIcon(self._icon_cache[t.id])
-                self.lst.addItem(it)
-                self._team_items[t.id] = it
+                if not _is_nat(t):
+                    by_country.setdefault(_country(t), []).append(t)
+                    cid_of[_country(t)] = t.country_id
+            groups = [("National teams", nationals)] if nationals else []
+            # Real country names A-Z; unnamed ids ("Country #n") at the end
+            for cname in sorted(by_country, key=lambda c: (c.startswith("Country #"), cid_of[c] if c.startswith("Country #") else 0, c.lower())):
+                groups.append((f"Clubs · {cname}", sorted(by_country[cname], key=lambda t: t.name.lower())))
+
+            for title, teams in groups:
+                sub = QListWidgetItem(f"   {title}  ({len(teams)})")
+                sub.setFont(sub_font)
+                sub.setForeground(sub_fg)
+                sub.setData(ROLE_KIND, "other")
+                sub.setData(ROLE_ID, -1)
+                self.lst.addItem(sub)
+                for t in teams:
+                    it = QListWidgetItem(f"      {t.name}   ({t.id})")
+                    it.setData(ROLE_KIND, "team")
+                    it.setData(ROLE_ID, t.id)
+                    if t.id in self._icon_cache:
+                        it.setIcon(self._icon_cache[t.id])
+                    self.lst.addItem(it)
+                    self._team_items[t.id] = it
 
         # Restore previous selection
         if self._current_cid is not None:
