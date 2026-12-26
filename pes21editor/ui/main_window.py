@@ -84,6 +84,10 @@ class MainWindow(QMainWindow):
         act_open.triggered.connect(self._request_switch_game)
         m_file.addAction(act_open)
 
+        act_settings = QAction("Game && Sider folders (Settings)...", self)
+        act_settings.triggered.connect(self._open_settings)
+        m_file.addAction(act_settings)
+
         m_file.addSeparator()
         act_save = QAction("Save", self)
         act_save.setShortcut("Ctrl+S")
@@ -115,21 +119,24 @@ class MainWindow(QMainWindow):
         act_exit.triggered.connect(self.close)
         m_file.addAction(act_exit)
 
-        # Tools menu, grouped by topic (names of the actions are unchanged)
-        m_tools = mb.addMenu("Tools")
-
         def _add(menu, text, slot):
             act = QAction(text, self)
             act.triggered.connect(slot)
             menu.addAction(act)
             return act
 
+        # Create menu (clubs & leagues)
+        m_create = mb.addMenu("Create")
+        _add(m_create, "Create new club...", self._open_new_team)
+        _add(m_create, "Replace a league (PES 2021)..." if self.session.profile.game_id == "pes2021"
+             else "Create new league...", self._open_new_league)
+
+        # Tools menu, grouped by topic
+        m_tools = mb.addMenu("Tools")
+
         m_teams = m_tools.addMenu("Teams && Leagues")
         _add(m_teams, "Team selection: add / remove teams...", lambda: self._open_selection(None))
-        _add(m_teams, "Create new team...", self._open_new_team)
         _add(m_teams, "Rebalance team ratings (star level)...", self._open_rebalance)
-        _add(m_teams, "Replace a league (PES 2021)..." if self.session.profile.game_id == "pes2021"
-             else "Create new league...", self._open_new_league)
 
         m_fix = m_tools.addMenu("Fixes")
         _add(m_fix, "Fix starting XIs of all teams (best XI per formation)...", self._fix_starting_elevens)
@@ -150,15 +157,15 @@ class MainWindow(QMainWindow):
                 _act.setEnabled(False)
                 _act.setToolTip("Football Life only: these modules patch FL_2027.exe and break PES 2021.")
 
-        m_rules = m_tools.addMenu("Match rules")
-        _add(m_rules, "Substitutions per team (5 by default)...", self._open_subs_rule)
+        if self.session.profile.game_id == "pes2021":
+            m_rules = m_tools.addMenu("Match rules")
+            _add(m_rules, "Substitutions per team (5 by default)...", self._open_subs_rule)
 
         m_saves = m_tools.addMenu("Save files")
         _add(m_saves, "Decrypt a save file...", self._decrypt_save)
         _add(m_saves, "Encrypt a save file...", self._encrypt_save)
 
         m_tools.addSeparator()
-        _add(m_tools, "Game & Sider folders (Settings)...", self._open_settings)
         m_lang = m_tools.addMenu("Language")
         _add(m_lang, "English", lambda: self._change_lang("en"))
         _add(m_lang, "Español", lambda: self._change_lang("es"))
@@ -212,7 +219,7 @@ class MainWindow(QMainWindow):
             else "EDIT00000000 not loaded"
         )
         status = (
-            f" {len(db.teams)} teams  |  {len(db.players)} players  |  "
+            f" {len(db.visible_teams())} teams  |  {len(db.players)} players  |  "
             f"{len(db.competitions)} competitions  |  Source: {db.describe_source()}  |  {edit_txt}"
         )
         if self.session.is_dirty:
@@ -350,7 +357,7 @@ class MainWindow(QMainWindow):
     def _install_fl27_pack(self) -> None:
         sdir = self.session.profile.sider_dir
         if not sdir or not os.path.isdir(sdir):
-            QMessageBox.warning(self, "FL26 pack modules", "Configure SiderAddons folder first in Tools > Settings.")
+            QMessageBox.warning(self, "FL26 pack modules", "Configure SiderAddons folder first in File > Game & Sider folders.")
             return
         ans = QMessageBox.question(
             self,
@@ -384,7 +391,7 @@ class MainWindow(QMainWindow):
         sess = self.session
         sdir = sess.profile.sider_dir
         if not sdir or not os.path.isdir(sdir):
-            QMessageBox.warning(self, "Add all modules", "Configure SiderAddons folder first in Tools > Settings.")
+            QMessageBox.warning(self, "Add all modules", "Configure SiderAddons folder first in File > Game & Sider folders.")
             return
         ans = QMessageBox.question(
             self,
@@ -423,7 +430,7 @@ class MainWindow(QMainWindow):
     def _install_fl27_engine(self) -> None:
         sdir = self.session.profile.sider_dir
         if not sdir or not os.path.isdir(sdir):
-            QMessageBox.warning(self, "FL 2027 Engine", "Configure SiderAddons folder first in Tools > Settings.")
+            QMessageBox.warning(self, "FL 2027 Engine", "Configure SiderAddons folder first in File > Game & Sider folders.")
             return
         ans = QMessageBox.question(
             self,
@@ -455,7 +462,7 @@ class MainWindow(QMainWindow):
 
         sdir = self.session.profile.sider_dir
         if not sdir or not os.path.isdir(sdir):
-            QMessageBox.warning(self, "Substitutions", "Configure SiderAddons folder first in Tools > Settings.")
+            QMessageBox.warning(self, "Substitutions", "Configure Sider folder first in File > Game & Sider folders.")
             return
         SubsRuleDialog(sdir, os.path.join(BACKUP_DIR, self.session.profile.game_id), self).exec()
 

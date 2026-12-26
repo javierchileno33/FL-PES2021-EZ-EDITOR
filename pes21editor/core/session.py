@@ -276,9 +276,9 @@ class EditorSession:
                 if pid in self.db.players:
                     self.db.players[pid] = prec
             for tid, (tname, tshort) in ef.teams.items():
-                if tid in self.db.teams and tname:
+                if tid in self.db.teams and tname and tname.strip() != "-":
                     self.db.teams[tid].name = tname
-                    if tshort:
+                    if tshort and tshort.strip() != "-":
                         self.db.teams[tid].short_name = tshort
             # Reorder every team's squad to match the real EDIT00000000 Game Plan Starting XI
             for tid in list(self.db.team_squads.keys()):

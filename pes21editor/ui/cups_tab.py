@@ -488,7 +488,7 @@ class CompetitionPanel(QWidget):
         existing = set(self.session.db.comp_teams.get(self._current_cid, []))
         items = [
             (tid, f"{t.name}  (ID {tid})")
-            for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower())
+            for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower())
             if tid not in existing
         ]
         dlg = _ClubPickDialog(f"Add team to {self._noun.lower()}", "Select a team to add:", items, self)

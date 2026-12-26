@@ -376,7 +376,7 @@ class TeamsTab(QWidget):
             matching = []
             for tid in tids:
                 t = db.teams.get(tid)
-                if t is None:
+                if t is None or t.is_internal_ml:
                     continue
                 if not q or q in t.name.lower() or q == str(tid) or q in cname.lower():
                     matching.append(t)
@@ -401,7 +401,8 @@ class TeamsTab(QWidget):
 
         # Teams without a league / national group but that play another competition (EURO, World Cup,
         # Copa America, UEFA/AFC/CONMEBOL clubs...): group them under that competition instead of "Other".
-        rest_all = {tid for tid in db.teams if tid not in shown_tids}
+        vis_teams = db.visible_teams()
+        rest_all = {tid for tid in vis_teams if tid not in shown_tids}
         pri = ("EURO", "COPA_AMERICA", "AFC_ASIA_CUP", "AFRICA_NATIONS_CUP", "FIFA_WORLD_CUP")
         extra = [
             c for c in db.competitions.values()
@@ -438,14 +439,18 @@ class TeamsTab(QWidget):
                 self.lst.addItem(it)
                 self._team_items[t.id] = it
 
-        # Unassigned teams: national teams first, then clubs grouped by country (A-Z), each A-Z.
+        # Unassigned teams: national teams first, then Classics / Legends, then clubs grouped by country (A-Z), each A-Z.
         def _country(t) -> str:
             return db.country_name(t.country_id) or f"Country #{t.country_id}"
 
+        def _label(t) -> str:
+            nm = t.name.strip()
+            return nm if nm and nm != "-" else f"Club #{t.id}"
+
         others = [
-            t for tid, t in db.teams.items()
+            t for tid, t in vis_teams.items()
             if tid not in shown_tids
-            and (not q or q in t.name.lower() or q == str(tid) or q in _country(t).lower())
+            and (not q or q in _label(t).lower() or q == str(tid) or q in _country(t).lower())
         ]
         if others:
             hdr = QListWidgetItem(f" Other / Unassigned  ({len(others)})")
@@ -462,17 +467,22 @@ class TeamsTab(QWidget):
                 # Flag bit, or a team named like its own country (a few national teams lack the bit)
                 return t.is_national or t.name.lower() == db.country_name(t.country_id).lower()
 
-            nationals = sorted((t for t in others if _is_nat(t)), key=lambda t: t.name.lower())
+            nationals = sorted((t for t in others if _is_nat(t)), key=lambda t: _label(t).lower())
+            classics = sorted((t for t in others if not _is_nat(t) and t.is_classic), key=lambda t: _label(t).lower())
             by_country: dict[str, list] = {}
             cid_of: dict[str, int] = {}
             for t in others:
-                if not _is_nat(t):
+                if not _is_nat(t) and not t.is_classic:
                     by_country.setdefault(_country(t), []).append(t)
                     cid_of[_country(t)] = t.country_id
-            groups = [("National teams", nationals)] if nationals else []
+            groups = []
+            if nationals:
+                groups.append(("National teams", nationals))
+            if classics:
+                groups.append(("Classics / Legends", classics))
             # Real country names A-Z; unnamed ids ("Country #n") at the end
             for cname in sorted(by_country, key=lambda c: (c.startswith("Country #"), cid_of[c] if c.startswith("Country #") else 0, c.lower())):
-                groups.append((f"Clubs · {cname}", sorted(by_country[cname], key=lambda t: t.name.lower())))
+                groups.append((f"Clubs · {cname}", sorted(by_country[cname], key=lambda t: _label(t).lower())))
 
             for title, teams in groups:
                 sub = QListWidgetItem(f"   {title}  ({len(teams)})")
@@ -482,7 +492,7 @@ class TeamsTab(QWidget):
                 sub.setData(ROLE_ID, -1)
                 self.lst.addItem(sub)
                 for t in teams:
-                    it = QListWidgetItem(f"      {t.name}   ({t.id})")
+                    it = QListWidgetItem(f"      {_label(t)}   ({t.id})")
                     it.setData(ROLE_KIND, "team")
                     it.setData(ROLE_ID, t.id)
                     if t.id in self._icon_cache:
@@ -507,7 +517,7 @@ class TeamsTab(QWidget):
             self._loader.stop()
             self._loader.wait(500)
         thumb_dir = os.path.join(CACHE_DIR, f"crests_{self.session.profile.game_id}")
-        tids = list(self.session.db.teams.keys())
+        tids = list(self.session.db.visible_teams().keys())
         self._loader = _CrestLoader(self.session, tids, thumb_dir, self)
         self._loader.crest_ready.connect(self._on_crest_ready)
         self._loader.start()
@@ -968,7 +978,7 @@ class TeamsTab(QWidget):
         team_a = self.session.db.teams[tid_a]
         lang = get_language()
         items = []
-        for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+        for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower()):
             if tid == tid_a:
                 continue
             cid = self.session.db.team_comp.get(tid)

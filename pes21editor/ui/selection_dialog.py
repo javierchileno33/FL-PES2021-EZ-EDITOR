@@ -150,7 +150,7 @@ class SelectionDialog(QDialog):
         self.lst_all.clear()
         q = self.ed_search.text().strip().lower()
         lang = get_language()
-        for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+        for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower()):
             if q and q not in t.name.lower() and q != str(tid):
                 continue
             cid = self.session.db.team_comp.get(tid)

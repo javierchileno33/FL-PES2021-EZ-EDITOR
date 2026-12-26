@@ -130,8 +130,8 @@ class KitsTab(QWidget):
     def _populate_teams(self) -> None:
         q = self.ed_search.text().strip().lower()
         self.lst_teams.clear()
-        for tid, t in sorted(self.session.db.teams.items(), key=lambda x: x[1].name.lower()):
-            if not t.name:
+        for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda x: x[1].name.lower()):
+            if not t.name or t.name.strip() == "-":
                 continue
             if q and q not in t.name.lower() and q not in t.short_name.lower() and q != str(tid):
                 continue

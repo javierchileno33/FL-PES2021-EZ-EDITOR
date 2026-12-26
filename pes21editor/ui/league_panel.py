@@ -635,7 +635,7 @@ class LeaguePanel(QWidget):
         team_a = self.session.db.teams[tid_a]
         lang = get_language()
         items = []
-        for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+        for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower()):
             if tid == tid_a:
                 continue
             cid = self.session.db.team_comp.get(tid)

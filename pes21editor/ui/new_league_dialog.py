@@ -301,7 +301,7 @@ class NewLeagueDialog(QDialog):
         q = self.ed_search.text().strip().lower()
         lang = get_language()
         sel_set = set(self._selected_tids)
-        for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+        for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower()):
             if tid in sel_set:
                 continue
             if q and q not in t.name.lower() and q != str(tid):
@@ -364,7 +364,7 @@ class NewLeagueDialog(QDialog):
             # Optional auto-create placeholder clubs cloned from first available club
             if self.chk_auto.isChecked():
                 n_new = int(self.spn_auto.value())
-                src_tid = tids[0] if tids else next(iter(self.session.db.teams.keys()))
+                src_tid = tids[0] if tids else next(iter(self.session.db.visible_teams().keys()))
                 prefix = nm[:16].strip()
                 out_root = self.session.profile.output_livecpk_dir()
                 for i in range(1, n_new + 1):

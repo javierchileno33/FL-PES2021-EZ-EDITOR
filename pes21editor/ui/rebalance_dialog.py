@@ -59,9 +59,10 @@ class RebalanceDialog(QDialog):
 
         form = QFormLayout()
         self.cmb_team = QComboBox()
-        for tid in sorted(self.db.teams, key=lambda t: self.db.teams[t].name.lower()):
+        vis = self.db.visible_teams()
+        for tid in sorted(vis, key=lambda t: vis[t].name.lower()):
             if self.db.team_squads.get(tid):
-                self.cmb_team.addItem(f"{self.db.teams[tid].name} ({tid})", tid)
+                self.cmb_team.addItem(f"{vis[tid].name} ({tid})", tid)
         _searchable(self.cmb_team)
         form.addRow("Club:", self.cmb_team)
         self.lbl_team = QLabel()

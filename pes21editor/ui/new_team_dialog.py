@@ -42,7 +42,7 @@ class NewTeamDialog(QDialog):
 
         lay.addWidget(QLabel("Copy squad, tactics and emblem from:"))
         self.cmb_from = QComboBox()
-        for tid, t in sorted(session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+        for tid, t in sorted(session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower()):
             self.cmb_from.addItem(f"{t.name} ({tid})", tid)
         lay.addWidget(self.cmb_from)
 

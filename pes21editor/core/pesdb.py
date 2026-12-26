@@ -18,6 +18,10 @@ T_REC = 1532
 TEAM_LICENSE_OFF = 0x54
 TEAM_LICENSED = 0x0F
 TEAM_UNLICENSED = 0x04
+# Internal Konami Master League dummy/template team IDs:
+#   140, 2469, 2696 = ML Default Europe / Latin America / Asia (raw[0x4F] == 0x53; named "-" in FL 2027)
+#   4971, 5129      = The Old Boys & World Selection (0-player runtime shells for ML Testimonial & World Selection Challenge)
+INTERNAL_ML_TEAM_IDS: frozenset[int] = frozenset({140, 2469, 2696, 4971, 5129})
 A_REC = 16
 C_REC = 1420
 COMP_REC = 36
@@ -466,6 +470,33 @@ class TeamRecord:
         """Byte ``+0x47`` bit 7 is set on every national team and on no club (FL 2027 tables)."""
         return bool(self.raw[0x47] & 0x80)
 
+    @property
+    def is_internal_ml(self) -> bool:
+        """True for Konami's non-playable Master League internal records kept in Team.bin:
+        - 140 / 2469 / 2696: ML Default Original Lineup templates (byte +0x4F == 0x53; named '-' in FL 2027)
+        - 4971 / 5129: The Old Boys & World Selection (empty runtime shells filled in RAM during Master League)."""
+        if self.id in INTERNAL_ML_TEAM_IDS or self.raw[0x4F] == 0x53:
+            return True
+        return (
+            self.raw[TEAM_LICENSE_OFF] == 0x00
+            and bytes(self.raw[0x4A:0x50]) == b"\x00" * 6
+            and (self.raw[0x52] & 0xA0) == 0xA0
+        )
+
+    @property
+    def is_classic(self) -> bool:
+        """True for playable Classic / Legends squads (FL 900..910 '* Classics', PES 2021 2703/2704 Classics)."""
+        if self.is_internal_ml:
+            return False
+        low = self.name.strip().lower()
+        return (
+            900 <= self.id <= 920
+            or self.id in (2703, 2704)
+            or low.endswith(" classics")
+            or low in ("european classics", "world classics")
+            or "legends" in low
+        )
+
     @team_id.setter
     def team_id(self, value: int) -> None:
         self.id = int(value)
@@ -674,6 +705,11 @@ class PesDatabase:
             return self.pesdb_dir
         w = self.source.where(PESDB_PREFIX + "Player.bin")
         return w or "CPK / livecpk"
+
+    def visible_teams(self) -> dict[int, TeamRecord]:
+        """Playable / editable teams, excluding Konami's 5 internal Master League placeholder records
+        (which remain untouched in ``self.teams`` so saving Team.bin stays 100% lossless)."""
+        return {tid: t for tid, t in self.teams.items() if not t.is_internal_ml}
 
     def _load_all(self) -> None:
         p_raw = self._read_table("Player")
@@ -1040,6 +1076,8 @@ class PesDatabase:
         """Write the best XI per formation into PlayerAssignment `order` for every team. Returns teams changed."""
         changed = 0
         for tid in list(team_ids if team_ids is not None else dict.keys(self.team_squads)):
+            if team_ids is None and tid in self.teams and self.teams[tid].is_internal_ml:
+                continue
             new = self.best_eleven_for_formation(tid)
             if any(a.order != idx for idx, a in enumerate(new)):
                 for idx, a in enumerate(new):

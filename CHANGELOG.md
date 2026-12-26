@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.15
+- **Top menu bar reorganised:**
+  - New **Create** menu between *File* and *Tools*, with **Create new club...** and **Create new league...** (*Replace a league (PES 2021)...* on PES 2021).
+  - **Game & Sider folders (Settings)...** moved to **File**, right under *Open / Switch game...*.
+  - **Match rules > Substitutions per team (5 by default)...** now appears only when opened on the **PES 2021** profile.
+- **Hidden internal Master League placeholders and grouped Classics / Legends:**
+  - Konami's five non-playable Master League internal records in `Team.bin` — `4971` (*The Old Boys*) and `5129` (*World Selection*), empty runtime shells filled in RAM for ML Testimonial and World Selection Challenge, plus `140`, `2469` and `2696` (*ML Default Europe / Latin America / Asia*, `Team.bin +0x4F == 0x53`, whose names SmokePatch blanked to `"-"` in FL 2027 so they showed up as unnamed `2469` / `2696` / `140` clubs) — are now hidden from every club list, transfer dropdown and picker in the editor while staying untouched in `Team.bin` so saving remains 100% lossless.
+  - Playable legend squads (`900..910` *Classics* in Football Life, `2703`/`2704` *European / World Classics* in PES 2021) now appear under their own **Classics / Legends** section in *Other / Unassigned* instead of mixed into country club lists.
+
 ## 0.1.14
 - **Teams & Leagues: "Other / Unassigned" is now ordered.** It was one long A-Z list mixing national teams, clubs of every country and the classic / special teams. Now it shows *National teams* first, then *Clubs · <country>* groups (countries A-Z, teams A-Z inside each). The country comes from `Team.bin +0x46` (9 bits from bit 2; it matches the squad's main nationality for 711 of 759 FL 2027 teams) and national teams from `Team.bin +0x47` bit 7 (set on every national team and no club), or a team named like its own country. The search box also finds teams by their country name. Only the list changes: nothing is written to the game files. Not yet verified in the app.
 

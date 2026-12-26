@@ -170,10 +170,10 @@ def test_fl27_core_roundtrip() -> None:
         tmp_png = os.path.join(tmp, "logo_src.png")
         Image.new("RGBA", (128, 128), (20, 90, 200, 255)).save(tmp_png, "PNG")
         w_emb = team_io.import_team_emblem(out_live, tid, tmp_png)
-        assert len(w_emb) == 3
+        assert len(w_emb) == 6
         w_clogo = team_io.import_comp_logo(out_live, 2, tmp_png)
         assert len(w_clogo) == 6
-        assert len(team_io.restore_team_emblem(out_live, tid)) == 3
+        assert len(team_io.restore_team_emblem(out_live, tid)) == 6
         assert len(team_io.restore_comp_logo(out_live, 2)) == 6
         print("[OK] Competition logo (emblemLc) + team emblem import/restore")
 
@@ -321,6 +321,41 @@ def test_gui_offscreen() -> None:
 
     win = MainWindow(cfg, sess)
     assert win.tabs.count() == 3
+    # Verify top-level menu bar order: File, Create, Tools, Help
+    top_menus = [a.text().replace("&", "") for a in win.menuBar().actions() if a.menu()]
+    assert top_menus == ["File", "Create", "Tools", "Help"], top_menus
+    file_acts = [a.text().replace("&&", "&") for a in win.menuBar().actions()[0].menu().actions() if not a.isSeparator()]
+    assert file_acts[0] == "Open / Switch game..." and file_acts[1] == "Game & Sider folders (Settings)...", file_acts
+    create_acts = [a.text() for a in win.menuBar().actions()[1].menu().actions() if not a.isSeparator()]
+    assert create_acts == ["Create new club...", "Create new league..."], create_acts
+    tools_submenus = [a.text().replace("&&", "&") for a in win.menuBar().actions()[2].menu().actions() if a.menu()]
+    assert "Match rules" not in tools_submenus, tools_submenus
+
+    # Verify internal ML dummy/default teams (140, 2469, 2696, 4971, 5129) are hidden from UI lists
+    # while remaining intact in db.teams for lossless Team.bin saving, and Classics are grouped together
+    for internal_id in (140, 2469, 2696, 4971, 5129):
+        assert internal_id in sess.db.teams
+        assert internal_id not in sess.db.visible_teams()
+        assert internal_id not in win.teams_tab._team_items
+        assert win.transfers_tab.left.cmb.findData(internal_id) < 0
+    list_texts = [win.teams_tab.lst.item(i).text().strip() for i in range(win.teams_tab.lst.count())]
+    assert any(txt.startswith("Classics / Legends") for txt in list_texts), "Missing Classics / Legends group"
+    for tid_shown, item in win.teams_tab._team_items.items():
+        label_part = item.text().strip().rsplit("(", 1)[0].strip()
+        assert label_part and label_part != "-", f"Unnamed team shown: {tid_shown} -> {item.text()!r}"
+
+    # Verify PES 2021 profile shows Match rules > Substitutions per team and Replace a league in Create
+    prof21 = cfg.get_profile("pes2021")
+    if prof21.is_configured():
+        sess21 = EditorSession(prof21)
+        win21 = MainWindow(cfg, sess21)
+        create21 = [a.text() for a in win21.menuBar().actions()[1].menu().actions() if not a.isSeparator()]
+        assert create21 == ["Create new club...", "Replace a league (PES 2021)..."], create21
+        tools21 = [a.text().replace("&&", "&") for a in win21.menuBar().actions()[2].menu().actions() if a.menu()]
+        assert "Match rules" in tools21, tools21
+        for internal_id in (140, 2469, 2696, 4971, 5129):
+            assert internal_id not in win21.teams_tab._team_items
+        win21.close()
     tid = 101 if 101 in sess.db.teams else next(iter(sess.db.teams))
     sq = SquadDialog(sess, tid, win)
     sq.close()
@@ -365,7 +400,25 @@ def test_team_license_flag() -> None:
     assert b[0x54] == 0x0F and TeamRecord.from_bytes(b).licensed
     raw[0x54] = 0x0C  # Classics clubs: real crest, still licensed for kits.lua
     assert TeamRecord.from_bytes(bytes(raw)).licensed
-    print("[OK] Team license flag (+0x54)")
+
+    # Internal ML teams (140/2469/2696 ML Default with +0x4F=0x53, and 4971/5129 empty Testimonial/World Selection shells)
+    ml_def = bytearray(T_REC)
+    ml_def[0x08:0x0C] = (2469).to_bytes(4, "little")
+    ml_def[0x4F] = 0x53
+    assert TeamRecord.from_bytes(bytes(ml_def)).is_internal_ml
+    tob = bytearray(T_REC)
+    tob[0x08:0x0C] = (4971).to_bytes(4, "little")
+    tob[0x52] = 0xA0
+    tob[0x53] = 0x48
+    tob[0x54] = 0x00
+    assert TeamRecord.from_bytes(bytes(tob)).is_internal_ml
+    cl = bytearray(T_REC)
+    cl[0x08:0x0C] = (900).to_bytes(4, "little")
+    cl[0x170:0x170 + 19] = b"Rainmakers Classics"
+    cl[0x54] = 0x0D
+    t_cl = TeamRecord.from_bytes(bytes(cl))
+    assert t_cl.is_classic and not t_cl.is_internal_ml
+    print("[OK] Team license (+0x54), internal ML filter & Classics detection")
 
 
 if __name__ == "__main__":

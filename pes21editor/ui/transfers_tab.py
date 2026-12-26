@@ -84,7 +84,7 @@ class _TransferSide(QWidget):
         self.cmb.clear()
         self.cmb.addItem("<Free agents>", MODE_FREE)
         self.cmb.addItem("<All players>", MODE_ALL)
-        for tid, t in sorted(self.session.db.teams.items(), key=lambda kv: kv[1].name.lower()):
+        for tid, t in sorted(self.session.db.visible_teams().items(), key=lambda kv: kv[1].name.lower()):
             self.cmb.addItem(f"{t.name} ({tid})", tid)
         target = prev if prev is not None else default_mode
         if target is not None:
