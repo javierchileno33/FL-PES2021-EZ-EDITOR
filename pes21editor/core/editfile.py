@@ -9,7 +9,7 @@ import struct
 
 import numpy as np
 
-from .pesdb import P_REC, FormationSlot, PlayerRecord
+from .pesdb import P_REC, FormationSlot
 
 HEADER = 320
 FILE_HEADER = 208
@@ -24,6 +24,13 @@ R_SIZE = 284
 GP_START = 0xA09880
 GP_SIZE = 628
 GP_LINEUP_OFF = 0x1E4
+# Captain / corner / free-kick / penalty takers: six bytes, each an index into the team's 40 squad ids
+# (0xFF = nobody). Which byte is which role is not fully known, but all six must follow their player.
+GP_ROLE_OFF = 0x20C
+GP_ROLE_COUNT = 6
+GP_NO_ROLE = 0xFF
+# Players created inside the game get ids from here up; they are never in Player.bin.
+CREATED_PLAYER_BASE = 0x80000000
 GP_VARIANT_OFFS = (0x004, 0x025, 0x046)
 
 
@@ -199,15 +206,14 @@ class EditFile:
         self.edited_player_count = struct.unpack_from("<H", self.data, 0x60)[0]
         self.team_count = struct.unpack_from("<H", self.data, 0x64)[0]
 
+        # Players edited or created inside the game. An entry is also 312 bytes, but it is NOT a
+        # Player.bin record: id at +0x00, name at +0x36, abilities in other bits, appearance at +0xF0.
+        # Only the id is read here; player data is edited in Player.bin.
         self.player_slots: dict[int, int] = {}  # player_id -> slot index
-        self.players: dict[int, PlayerRecord] = {}
         for i in range(min(self.edited_player_count, P_MAX)):
-            off = P_START + i * P_REC
-            rec = self.data[off:off + P_REC]
-            pid = struct.unpack_from("<I", rec, 8)[0]
+            pid = struct.unpack_from("<I", self.data, P_START + i * P_REC)[0]
             if pid:
-                self.player_slots[pid] = i
-                self.players[pid] = PlayerRecord.from_bytes(rec)
+                self.player_slots.setdefault(pid, i)
 
         self.team_slots: dict[int, int] = {}  # team_id -> slot index
         self.teams: dict[int, tuple[str, str]] = {}  # team_id -> (name, short_name)
@@ -276,19 +282,41 @@ class EditFile:
                 out.append(item)
         return out
 
-    def put_player(self, player: PlayerRecord) -> None:
-        raw = player.to_bytes()
-        slot = self.player_slots.get(player.id)
-        if slot is None:
-            if self.edited_player_count >= P_MAX:
-                raise ValueError("EDIT00000000 edited player table is full (30,000)")
-            slot = self.edited_player_count
-            self.edited_player_count += 1
-            struct.pack_into("<H", self.data, 0x60, self.edited_player_count)
-            self.player_slots[player.id] = slot
-        off = P_START + slot * P_REC
-        self.data[off:off + P_REC] = raw
-        self.players[player.id] = player
+    def misplaced_player_slots(self, known_ids) -> list[int]:
+        """Slots holding Player.bin records written by EZ EDITOR <= 0.1.15 / EZ MISC. EDITOR <= 0.1.35.
+
+        Those versions copied the Player.bin record as it is, so its id sits at +0x08 and the game
+        reads +0x00 (empty or a youth club id) as the player. `known_ids` holds the Player.bin ids.
+        An entry whose +0x00 is a real or in-game created player is the game's own: never listed.
+        """
+        out = []
+        for i in range(min(self.edited_player_count, P_MAX)):
+            off = P_START + i * P_REC
+            game_id, bin_id = struct.unpack_from("<I4xI", self.data, off)
+            if game_id >= CREATED_PLAYER_BASE or (game_id and game_id in known_ids):
+                continue
+            if bin_id and bin_id in known_ids and _cstr(self.data[off + 0x44:off + 0x44 + 61]):
+                out.append(i)
+        return out
+
+    def remove_misplaced_players(self, known_ids) -> int:
+        """Drop the entries of `misplaced_player_slots`, closing the gaps. Returns how many."""
+        bad = set(self.misplaced_player_slots(known_ids))
+        if not bad:
+            return 0
+        count = min(self.edited_player_count, P_MAX)
+        kept = b"".join(
+            bytes(self.data[P_START + i * P_REC:P_START + (i + 1) * P_REC]) for i in range(count) if i not in bad
+        )
+        self.data[P_START:P_START + count * P_REC] = kept + b"\0" * (len(bad) * P_REC)
+        self.edited_player_count = count - len(bad)
+        struct.pack_into("<H", self.data, 0x60, self.edited_player_count)
+        self.player_slots = {}
+        for i in range(self.edited_player_count):
+            pid = struct.unpack_from("<I", self.data, P_START + i * P_REC)[0]
+            if pid:
+                self.player_slots.setdefault(pid, i)
+        return len(bad)
 
     def put_team_name(self, team_id: int, name: str, short_name: str) -> bool:
         slot = self.team_slots.get(team_id)
@@ -310,17 +338,42 @@ class EditFile:
         trimmed = squad[:40]
         ids = [pid for pid, _ in trimmed] + [0] * (40 - len(trimmed))
         nums = [num for _, num in trimmed] + [0] * (40 - len(trimmed))
+        old_ids = struct.unpack_from("<40I", self.data, off + 4)
         struct.pack_into("<40I", self.data, off + 4, *ids)
         struct.pack_into("<40H", self.data, off + 164, *nums)
         self.squads[team_id] = list(trimmed)
         # Since `squad` is already in Game Plan Starting XI order, set lineup_order = 0..39
         gp_slot = self.gp_slots.get(team_id)
         if gp_slot is not None:
+            self._move_roles(GP_START + gp_slot * GP_SIZE, old_ids, ids)
             gp_off = GP_START + gp_slot * GP_SIZE + GP_LINEUP_OFF
             identity = list(range(40))
             self.data[gp_off:gp_off + 40] = bytes(identity)
             self.gp_lineup_order[team_id] = identity
         return True
+
+    def _move_roles(self, gp: int, old_ids, new_ids: list[int]) -> None:
+        """Keep the captain and set-piece takers on the same players when the squad ids are reordered.
+
+        If one left the squad, the player now in his place of the starting XI takes the role (the last
+        starter when he was not a starter). Call before the lineup order is rewritten.
+        """
+        size = sum(1 for pid in new_ids if pid)
+        lineup = list(self.data[gp + GP_LINEUP_OFF:gp + GP_LINEUP_OFF + 40])
+        for k in range(GP_ROLE_COUNT):
+            at = gp + GP_ROLE_OFF + k
+            old = self.data[at]
+            if old == GP_NO_ROLE:
+                continue
+            pid = old_ids[old] if old < 40 else 0
+            if pid and pid in new_ids:
+                new = new_ids.index(pid)
+            elif size == 0:
+                new = GP_NO_ROLE
+            else:
+                place = lineup.index(old) if old in lineup[:11] else 10
+                new = min(place, size - 1)
+            self.data[at] = new
 
     def put_gameplan_formation(self, team_id: int, variant: int, slots: list[FormationSlot]) -> bool:
         gp_slot = self.gp_slots.get(team_id)

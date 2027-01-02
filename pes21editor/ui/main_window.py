@@ -214,7 +214,7 @@ class MainWindow(QMainWindow):
         )
         db = self.session.db
         edit_txt = (
-            f"EDIT00000000 active ({self.session.edit_file.edited_player_count} edited)"
+            f"EDIT00000000 active ({len(self.session.edit_file.player_slots)} players edited in game)"
             if self.session.edit_file is not None
             else "EDIT00000000 not loaded"
         )
@@ -468,6 +468,7 @@ class MainWindow(QMainWindow):
 
     def _save_livecpk(self) -> None:
         try:
+            overridden = self.session.players_overridden_by_game()
             written = self.session.save_livecpk()
             if not written:
                 QMessageBox.information(self, "Save", "No pending database changes.")
@@ -476,16 +477,31 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Save",
-                "Saved to Sider livecpk:\n" + "\n".join(written),
+                "Saved to Sider livecpk:\n" + "\n".join(written) + self._overridden_note(overridden),
             )
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
+
+    def _players_pending_note(self) -> str:
+        """Player data lives in Player.bin, so 'EDIT00000000 only' never saves it."""
+        if "Player" not in self.session.db.dirty_tables:
+            return ""
+        return "\n\nPlayer changes are not part of this file: save them with File > Save (Player.bin in Sider)."
+
+    def _overridden_note(self, names: list[str]) -> str:
+        if not names:
+            return ""
+        shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+        return (
+            "\n\nThese players were also edited inside the game, and the game uses that version, not this one: "
+            f"{shown}."
+        )
 
     def _save_edit(self) -> None:
         try:
             dst = self.session.save_edit_file()
             self._update_title_and_status()
-            QMessageBox.information(self, "Save", f"Saved EDIT00000000:\n{dst}")
+            QMessageBox.information(self, "Save", f"Saved EDIT00000000:\n{dst}" + self._players_pending_note())
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
 
@@ -498,30 +514,26 @@ class MainWindow(QMainWindow):
         try:
             saved = self.session.save_edit_file(dst)
             self._update_title_and_status()
-            QMessageBox.information(self, "Save as", f"Saved EDIT00000000:\n{saved}")
+            QMessageBox.information(self, "Save as", f"Saved EDIT00000000:\n{saved}" + self._players_pending_note())
         except Exception as exc:
             QMessageBox.critical(self, "Save as", str(exc))
 
     def _save_both(self) -> None:
         lines = []
+        overridden = self.session.players_overridden_by_game()
         try:
             if self.session.db.dirty_tables:
                 written = self.session.save_livecpk()
                 lines.extend(written)
             else:
                 written = []
-            if self.session.edit_file is not None and (
-                self.session.modified_players
-                or self.session.modified_teams
-                or self.session.modified_squads
-                or self.session.modified_tactics
-            ):
+            if self.session.edit_file is not None and self.session.edit_file_dirty:
                 lines.append(self.session.save_edit_file())
             self._update_title_and_status()
             if not lines:
                 QMessageBox.information(self, "Save", "No pending changes to save.")
             else:
-                QMessageBox.information(self, "Save", "Saved:\n" + "\n".join(lines))
+                QMessageBox.information(self, "Save", "Saved:\n" + "\n".join(lines) + self._overridden_note(overridden))
         except Exception as exc:
             QMessageBox.critical(self, "Save", str(exc))
 

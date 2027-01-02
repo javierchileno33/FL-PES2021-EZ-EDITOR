@@ -271,10 +271,8 @@ class EditorSession:
                 key_blob = fh.read()
             ef = EditFile(ef_path, key_blob)
             self.edit_file = ef
-            # Apply edited players & team names from EDIT00000000 over base pesdb
-            for pid, prec in ef.players.items():
-                if pid in self.db.players:
-                    self.db.players[pid] = prec
+            # Apply team names from EDIT00000000 over base pesdb. Players are always shown as they
+            # are in Player.bin: the option file stores them in a different format.
             for tid, (tname, tshort) in ef.teams.items():
                 if tid in self.db.teams and tname and tname.strip() != "-":
                     self.db.teams[tid].name = tname
@@ -326,6 +324,18 @@ class EditorSession:
             or self.modified_squads
             or self.modified_tactics
         )
+
+    @property
+    def edit_file_dirty(self) -> bool:
+        """Changes that live in EDIT00000000: names, squads and formations (players go to Player.bin)."""
+        return bool(self.modified_teams or self.modified_squads or self.modified_tactics)
+
+    def players_overridden_by_game(self) -> list[str]:
+        """Modified players the option file also holds: the game uses that copy, not Player.bin."""
+        if self.edit_file is None:
+            return []
+        return [self.db.players[pid].name for pid in sorted(self.modified_players)
+                if pid in self.edit_file.player_slots and pid in self.db.players]
 
     def update_formation(self, team_id: int, variant: int, slots) -> None:
         self.db.set_team_formation(team_id, variant, slots)
@@ -393,6 +403,7 @@ class EditorSession:
                     except Exception:
                         pass
         self.db.dirty_tables.clear()
+        self.modified_players.clear()
         return written
 
     def save_edit_file(self, dst_path: str | None = None) -> str:
@@ -403,10 +414,8 @@ class EditorSession:
         if os.path.isfile(target):
             backup.make_backup(target, bdir)
 
-        for pid in self.modified_players:
-            p = self.db.players.get(pid)
-            if p is not None:
-                self.edit_file.put_player(p)
+        # Player changes are saved in Player.bin (save_livecpk); clean what older versions left here.
+        self.edit_file.remove_misplaced_players(self.db.players)
         for tid in self.modified_teams:
             t = self.db.teams.get(tid)
             if t is not None:
@@ -419,7 +428,6 @@ class EditorSession:
             self.edit_file.put_gameplan_formation(tid, var, slots)
 
         saved = self.edit_file.save(target)
-        self.modified_players.clear()
         self.modified_teams.clear()
         self.modified_squads.clear()
         self.modified_tactics.clear()

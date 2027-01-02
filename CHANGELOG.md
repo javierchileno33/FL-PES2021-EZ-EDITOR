@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.16
+- **Overall ratings are now the ones the game shows.** The editor used a plain average of a few abilities; it now uses the game's own formula (a weight per ability and position, weak foot, position bonus and a final curve). Courtois is 87 as on the FL 2027 screen (before: 92). On average goalkeepers were 6 points too high, centre-backs 4 too high and the best strikers up to 6 too low. Formula ported from [fldailyedit](https://github.com/gvoze32/fldailyedit) (MIT), and it matches the rules Epsi measured in the game with 249 test players.
+- **Rebalance team ratings** works on the new scale: the ability change is searched so the club lands on the chosen level, and a division is worth 6 points (Chilean Primera 75.3, Primera B 68.9).
+- **EDIT00000000: player changes are no longer written in the wrong format.** Older versions copied the `Player.bin` record into the option file, which stores players in another layout, so the game read them as players without an id. Player changes now go only to `Player.bin`, which is what the game uses for everyone who was not edited inside the game. The wrong entries left by older versions are removed the next time the editor saves the option file (backup first, as always); players edited or created inside the game are kept byte for byte.
+- **EDIT00000000: captain and set-piece takers stay on the same players.** They are stored as positions in the squad list, and saving a squad reordered that list without moving them, so the armband, corners, free kicks and penalties jumped to other players. If one of them leaves the club, the player who takes his place in the starting XI gets the role.
+- If you edit a player who was also edited inside the game, the editor now tells you that the game keeps using that version.
+- Checked on a copy of a real option file (745 teams): all squads, lineups and roles are the same after saving. Not yet verified in game.
+
 ## 0.1.15
 - **Top menu bar reorganised:**
   - New **Create** menu between *File* and *Tools*, with **Create new club...** and **Create new league...** (*Replace a league (PES 2021)...* on PES 2021).

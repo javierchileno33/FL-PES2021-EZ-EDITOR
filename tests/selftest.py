@@ -187,9 +187,8 @@ def test_fl27_core_roundtrip() -> None:
             with open(prof.key_file, "rb") as fh:
                 key_blob = fh.read()
             ef2 = EditFile(saved_edit, key_blob)
-            assert pid in ef2.players
-            assert ef2.players[pid].name == "Jugador Prueba"
-            assert ef2.players[pid].abil[0] == 95
+            # player data goes to Player.bin (checked above), never to the option file
+            assert pid not in ef2.player_slots and not ef2.misplaced_player_slots(db.players)
             if tid in ef2.teams:
                 assert ef2.teams[tid][0] == "Test FC 2027"
             if tid in ef2.gp_formations:
@@ -421,10 +420,95 @@ def test_team_license_flag() -> None:
     print("[OK] Team license (+0x54), internal ML filter & Classics detection")
 
 
+def test_edit_file_players_and_roles() -> None:
+    """EDIT00000000: old misplaced player entries are dropped, and roles follow their player."""
+    import struct
+
+    from pes21editor.core import editfile as ef
+
+    raw = bytearray(ef.GP_START + 2 * ef.GP_SIZE)
+    bin_rec = bytearray(ef.P_REC)  # a Player.bin record, as older versions wrote it
+    struct.pack_into("<I", bin_rec, 8, 5001)
+    bin_rec[0x44:0x44 + 9] = b"Misplaced"
+    youth = bytearray(bin_rec)
+    struct.pack_into("<I", youth, 0, 777)  # +0x00 holds a youth club id, not a player
+    real = bytearray(ef.P_REC)  # the game's own entry: id at +0x00, name at +0x36
+    struct.pack_into("<I", real, 0, 5002)
+    struct.pack_into("<I", real, 8, 5001)  # ability bits that happen to look like an id
+    real[0x36:0x36 + 24] = b"Edited Inside The Game 1"
+    made = bytearray(real)
+    struct.pack_into("<I", made, 0, 0x80000001)  # created inside the game
+    entries = [bin_rec, real, youth, made]
+    for i, r in enumerate(entries):
+        raw[ef.P_START + i * ef.P_REC:ef.P_START + (i + 1) * ef.P_REC] = r
+    struct.pack_into("<H", raw, 0x60, len(entries))
+    struct.pack_into("<H", raw, 0x64, 1)
+    struct.pack_into("<I", raw, ef.T_START, 101)
+    ids = list(range(5000, 5020))
+    struct.pack_into("<I", raw, ef.R_START, 101)
+    struct.pack_into("<40I", raw, ef.R_START + 4, *(ids + [0] * 20))
+    lineup = list(range(19, -1, -1)) + list(range(20, 40))  # XI = ids[19], ids[18], ...
+    struct.pack_into("<I", raw, ef.GP_START, 101)
+    raw[ef.GP_START + ef.GP_LINEUP_OFF:ef.GP_START + ef.GP_LINEUP_OFF + 40] = bytes(lineup)
+    raw[ef.GP_START + ef.GP_ROLE_OFF:ef.GP_START + ef.GP_ROLE_OFF + 8] = bytes([18, 10, 0xFF, 17, 3, 19, 0xFF, 0xFF])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # A save file around that payload, encrypted with a throwaway key
+        key = bytes(range(64))
+        hdr = struct.pack("<4I", len(raw), 0, 0, 0)
+        plain = bytes(64) + hdr + bytes(ef.FILE_HEADER - 64 - len(hdr))
+        file_raw = bytearray(bytes(range(256)) + bytes(64) + bytes(ef.FILE_HEADER) + raw)
+        rk, _ = ef._headers(bytes(file_raw), key)
+        file_raw[ef.HEADER:ef.HEADER + ef.FILE_HEADER] = ef.crypt_stream(ef._xor_long(rk, ef.FILE_HEADER), plain)
+        file_raw[ef.HEADER + ef.FILE_HEADER:] = ef.crypt_stream(ef._xor_long(rk, 2), bytes(raw))
+        path = os.path.join(tmp, "EDIT00000000")
+        with open(path, "wb") as fh:
+            fh.write(file_raw)
+        e = ef.EditFile(path, key)
+        known = set(ids)
+        assert e.misplaced_player_slots(known) == [0, 2]
+        assert e.remove_misplaced_players(known) == 2 and e.remove_misplaced_players(known) == 0
+        assert e.edited_player_count == 2 and set(e.player_slots) == {5002, 0x80000001}
+
+        # Same order as the editors save it (XI first); 5017 (third of the XI) leaves and 6000 comes in
+        squad = [(pid, 1) for pid, _ in e.ordered_squad(101)]
+        squad[2] = (6000, 1)
+        assert e.put_squad(101, squad)
+        e.save()
+        e = ef.EditFile(path, key)
+    assert e.edited_player_count == 2
+    assert bytes(e.data[ef.P_START:ef.P_START + 2 * ef.P_REC]) == bytes(real + made)
+    at = ef.GP_START + ef.GP_ROLE_OFF
+    roles = list(e.data[at:at + 8])
+    new = [pid for pid, _ in e.squads[101]]
+    assert [new[r] if r != 0xFF else None for r in roles[:6]] == [5018, 5010, None, 6000, 5003, 5019], roles
+    assert roles[6:] == [0xFF, 0xFF]
+    print("[OK] EDIT00000000: misplaced players dropped, captain & takers follow their player")
+
+
+def test_overall_like_the_game() -> None:
+    """Overall formula of PES 2021 (FL 2027 shows Courtois at 87) and the search of the ability shift."""
+    from pes21editor.core import rating
+
+    grades = [2] * 13
+    flat = [rating.overall([v] * 25, grades, 12, 0) for v in (40, 60, 70, 80, 99)]
+    assert flat == [40, 53, 72, 86, 109], flat
+    assert rating.overall([40] * 20 + [85] * 5, grades, 0, 0) == 70
+    for pos in range(13):
+        for target in (55, 68, 77, 88):
+            s = rating.shift_for(lambda n: rating.overall([min(99, max(40, 70 + n))] * 25, grades, pos, 1), target)
+            got = rating.overall([min(99, max(40, 70 + s))] * 25, grades, pos, 1)
+            assert abs(got - target) <= 1, (pos, target, got)
+    assert rating.shift_for(lambda n: 70 + n // 3, 70) == 0  # already there: nothing moves
+    print("[OK] Overall formula of the game and ability shift")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_team_license_flag()
     test_uniparam_kit_registration()
+    test_edit_file_players_and_roles()
+    test_overall_like_the_game()
     if "--ci" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtWidgets import QApplication

@@ -3,7 +3,6 @@
 Every record preserves its original raw bytes so edits only touch the modified fields and are 100% lossless.
 """
 
-import math
 import os
 import re
 import struct
@@ -12,6 +11,8 @@ from collections.abc import Iterator, MutableMapping
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from . import rating
 
 P_REC = 312
 T_REC = 1532
@@ -121,21 +122,6 @@ PLAYING_STYLES = (
     OA, BC, DR, TP, LP, LOP, FIN, HEAD, PK, CURL, SPD, ACC, KP, JUMP, PC, BAL,
     STA, DA, BW, AGG, GKA, GKC, GKCL, GKR, GKREACH,
 ) = range(25)
-
-_OVERALL_GROUPS = {
-    0: (GKA, GKC, GKCL, GKR, GKREACH),
-    1: (DA, BW, HEAD, JUMP, PC, SPD, AGG, STA),
-    2: (DA, BW, SPD, STA, LP, ACC, DR, BAL),
-    3: (DA, BW, SPD, STA, LP, ACC, DR, BAL),
-    4: (DA, BW, LP, LOP, STA, PC, BC, AGG),
-    5: (LP, LOP, BC, STA, DA, OA, TP, DR),
-    6: (LP, BC, DR, OA, TP, SPD, ACC, FIN),
-    7: (LP, BC, DR, OA, TP, SPD, ACC, FIN),
-    8: (LP, BC, DR, OA, TP, SPD, ACC, FIN),
-    9: (OA, DR, BC, SPD, ACC, FIN, TP, BAL),
-    10: (OA, DR, BC, SPD, ACC, FIN, TP, BAL),
-}
-_OVERALL_CF = (OA, FIN, BC, KP, ACC, SPD, HEAD, PC)
 
 
 def wesys_unpack(b: bytes) -> tuple[bytes, bytes]:
@@ -262,8 +248,8 @@ class PlayerRecord:
         return POSITIONS[self.reg_pos] if 0 <= self.reg_pos < len(POSITIONS) else "?"
 
     def overall(self) -> int:
-        idxs = _OVERALL_GROUPS.get(self.reg_pos, _OVERALL_CF)
-        return int(math.floor(sum(self.abil[i] for i in idxs) / float(len(idxs)) + 0.5))
+        """Rating in the registered position, as the game shows it."""
+        return rating.overall(self.abil, self.pos_rating, self.reg_pos, self.weak_acc)
 
     @classmethod
     def from_bytes(cls, rec: bytes | memoryview) -> "PlayerRecord":
@@ -1107,9 +1093,9 @@ class PesDatabase:
     def rebalance_team(self, team_id: int, target: float, apply: bool = True) -> list[tuple[int, int, int]]:
         """Shift every ability of the team's players by the same amount so `team_level` lands on `target`.
 
-        Relative strengths inside the squad are kept (a +/-N shift of all 25 abilities moves each
-        overall by about N). Abilities stay in 40..99. Players who also belong to another club are
-        left alone (their stats are shared). Returns `(player_id, old_ovr, new_ovr)` per changed player.
+        Relative strengths inside the squad are kept (one ability point moves the overall by more
+        than one point, so the shift is searched). Abilities stay in 40..99. Players who also belong to another club
+        are left alone (their stats are shared). Returns `(player_id, old_ovr, new_ovr)` per changed player.
         """
         squad = [a.player_id for a in self.team_squads.get(team_id, []) if a.player_id in self.players]
         own = [pid for pid in squad
@@ -1134,13 +1120,7 @@ class PesDatabase:
             ovrs = ovrs[:11]
             return sum(ovrs) / len(ovrs) if ovrs else 0.0
 
-        shift = int(round(target - self.team_level(team_id)))
-        best = shift
-        best_err = abs(level_with(shift) - target)
-        for s in (shift - 2, shift - 1, shift + 1, shift + 2):
-            err = abs(level_with(s) - target)
-            if err < best_err:
-                best, best_err = s, err
+        best = rating.shift_for(level_with, target)
         changes = []
         for pid in own:
             new_abil = [max(40, min(99, v + best)) for v in base[pid]]

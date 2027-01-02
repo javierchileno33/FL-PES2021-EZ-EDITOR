@@ -23,9 +23,9 @@ from PySide6.QtWidgets import (
 
 from ..core.session import EditorSession
 
-# Average gap between two divisions, measured on the Chilean leagues of FL 2027 (2026-12-14):
-# Primera top-11 average 77.2, Primera B 73.1.
-DIVISION_GAP = 4.0
+# Average gap between two divisions, measured on the Chilean leagues of FL 2027 (2027-01-02, game
+# formula): Primera top-11 average 75.3, Primera B 68.9.
+DIVISION_GAP = 6.0
 
 
 def _searchable(cmb: QComboBox) -> None:
