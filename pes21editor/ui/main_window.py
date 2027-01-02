@@ -8,7 +8,7 @@ Exact 3-tab structure:
 
 import os
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
@@ -62,6 +62,29 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_central()
         self._update_title_and_status()
+        QTimer.singleShot(0, self._show_sync_note)
+
+    def _show_sync_note(self) -> None:
+        note, self.session.sync_note = self.session.sync_note, ""
+        if self.session.edit_error:
+            note += ("\n\n" if note else "") + f"EDIT00000000 could not be opened: {self.session.edit_error}"
+        if note:
+            QMessageBox.information(self, self._game_display_name(), note)
+
+    def _confirm_outside_changes(self) -> bool:
+        """Ask before overwriting what another program (Fldailyedit, the other EZ editor...) saved meanwhile."""
+        names = self.session.watch.changed()
+        if not names:
+            return True
+        if QMessageBox.question(
+            self, "Save",
+            "Another program changed these files after you opened them here:\n" + "\n".join(names)
+            + "\n\nSaving now undoes those changes. Save anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return False
+        self.session.watch.accept()
+        return True
 
     def _game_display_name(self) -> str:
         gid = self.session.profile.game_id
@@ -467,6 +490,8 @@ class MainWindow(QMainWindow):
         SubsRuleDialog(sdir, os.path.join(BACKUP_DIR, self.session.profile.game_id), self).exec()
 
     def _save_livecpk(self) -> None:
+        if not self._confirm_outside_changes():
+            return
         try:
             overridden = self.session.players_overridden_by_game()
             written = self.session.save_livecpk()
@@ -498,6 +523,8 @@ class MainWindow(QMainWindow):
         )
 
     def _save_edit(self) -> None:
+        if not self._confirm_outside_changes():
+            return
         try:
             dst = self.session.save_edit_file()
             self._update_title_and_status()
@@ -521,7 +548,10 @@ class MainWindow(QMainWindow):
     def _save_both(self) -> None:
         lines = []
         overridden = self.session.players_overridden_by_game()
+        if not self._confirm_outside_changes():
+            return
         try:
+            self.session.check_save()
             if self.session.db.dirty_tables:
                 written = self.session.save_livecpk()
                 lines.extend(written)
@@ -596,6 +626,7 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_central()
         self._update_title_and_status()
+        self._show_sync_note()
 
     def _change_lang(self, lang: str) -> None:
         self.config.language = lang

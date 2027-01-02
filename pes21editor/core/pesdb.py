@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import rating
+from .backup import write_atomic
 
 P_REC = 312
 T_REC = 1532
@@ -306,6 +307,11 @@ class PlayerRecord:
         return bytes(buf)
 
 
+# New players get ids in their own range: Football Life adds its players right after its last id.
+FIRST_NEW_PLAYER_ID = 200001
+MAX_PLAYER_ID = 262143
+
+
 class LazyPlayerDict(MutableMapping):
     """Dict-like mapping of player_id -> PlayerRecord that parses 312-byte records on demand.
 
@@ -522,14 +528,26 @@ class AssignmentRecord:
     player_id: int
     team_id: int
     pack: int
+    _place: int | None = field(default=None, repr=False, compare=False)
 
     @property
     def order(self) -> int:
+        """Order stored in PlayerAssignment.bin."""
         return (self.pack >> 10) & 63
 
     @order.setter
     def order(self, value: int) -> None:
         self.pack = (self.pack & ~(63 << 10)) | ((value & 63) << 10)
+        self._place = None
+
+    @property
+    def place(self) -> int:
+        """Place in the line-up (0..10 = starting XI): EDIT00000000's when there is one, else `order`."""
+        return self.order if self._place is None else self._place
+
+    @place.setter
+    def place(self, value: int) -> None:
+        self._place = value
 
     @property
     def shirt_num(self) -> int:
@@ -871,7 +889,7 @@ class PesDatabase:
                 else:
                     plist.append(tid)
         for squad in dict.values(ts):
-            squad.sort(key=lambda x: x.order)
+            squad.sort(key=lambda x: x.place)
 
         self.comp_teams.clear()
         self.team_comp.clear()
@@ -979,7 +997,7 @@ class PesDatabase:
         4 DEF, 3 MID, 3 FWD), each line sorted by position; short lines are filled with the best
         remaining outfielders. The rest of the squad follows grouped by position.
         """
-        squad = sorted(dict.get(self.team_squads, team_id, []), key=lambda a: a.order)
+        squad = sorted(dict.get(self.team_squads, team_id, []), key=lambda a: a.place)
         slots = self.team_formation(team_id, 0)[:11]
         if len(squad) <= len(slots) or len(slots) < 11:
             return squad
@@ -1065,7 +1083,7 @@ class PesDatabase:
             if team_ids is None and tid in self.teams and self.teams[tid].is_internal_ml:
                 continue
             new = self.best_eleven_for_formation(tid)
-            if any(a.order != idx for idx, a in enumerate(new)):
+            if any(a.place != idx for idx, a in enumerate(new)):
                 for idx, a in enumerate(new):
                     a.order = idx
                 dict.__setitem__(self.team_squads, tid, new)
@@ -1209,6 +1227,8 @@ class PesDatabase:
                 if cand not in used_nums:
                     shirt_num = cand
                     break
+        for idx, a in enumerate(squad):  # the squad keeps the order shown
+            a.order = idx
         next_order = len(squad)
         next_row = max((a.row_id for a in self.assignments), default=0) + 1
         pack = ((next_order & 63) << 10) | (max(0, shirt_num - 1) & 1023)
@@ -1226,7 +1246,7 @@ class PesDatabase:
         if len(self.assignments) == before:
             return False
         # Re-pack squad order
-        squad = sorted((a for a in self.assignments if a.team_id == team_id), key=lambda x: x.order)
+        squad = sorted((a for a in self.assignments if a.team_id == team_id), key=lambda x: x.place)
         for idx, a in enumerate(squad):
             a.order = idx
         self.dirty_tables.add("PlayerAssignment")
@@ -1555,11 +1575,21 @@ class PesDatabase:
             self.rebuild_indexes()
         return new_team
 
+    def next_player_id(self) -> int:
+        """Free id for a new player: after the last one, from FIRST_NEW_PLAYER_ID (so a game update never
+        brings a player with the same id) up to MAX_PLAYER_ID (the engine only has 18 bits for it)."""
+        new_pid = max([FIRST_NEW_PLAYER_ID - 1] + [p for p in self.players if p <= MAX_PLAYER_ID]) + 1
+        if new_pid > MAX_PLAYER_ID:
+            new_pid = next((p for p in range(FIRST_NEW_PLAYER_ID, MAX_PLAYER_ID + 1) if p not in self.players), 0)
+            if not new_pid:
+                raise ValueError(f"No free player ids left (the game's limit is {MAX_PLAYER_ID}).")
+        return new_pid
+
     def create_player_from_raw(self, raw: bytes) -> "PlayerRecord":
         """Add a brand-new player (312-byte Player.bin record) with the next free player id."""
         if len(raw) != P_REC:
             raise ValueError(f"Player record must be {P_REC} bytes")
-        new_pid = max(self.players._order, default=0) + 1
+        new_pid = self.next_player_id()
         rec = PlayerRecord.from_bytes(bytes(raw))
         rec.id = new_pid
         rec.to_bytes()
@@ -2024,8 +2054,7 @@ class PesDatabase:
 
     COMP_TABLES = ("Competition", "CompetitionEntry", "CompetitionRegulation")
     # Tables rewritten on save when an older copy already sits in our own livecpk folder.
-    # Player.bin is left out: in memory it carries the EDIT00000000 overlay.
-    MIRROR_TABLES = COMP_TABLES + ("Team", "PlayerAssignment", "Tactics", "TacticsFormation")
+    MIRROR_TABLES = COMP_TABLES + ("Player", "Team", "PlayerAssignment", "Tactics", "TacticsFormation")
 
     def stale_tables(self, out_root: str) -> set[str]:
         """pesdb tables already present in `out_root` that must be rewritten on save.
@@ -2041,11 +2070,17 @@ class PesDatabase:
         loaded = {
             "Competition": bool(self.competitions), "CompetitionEntry": bool(self.comp_entries),
             "CompetitionRegulation": bool(self._reg_records), "Team": bool(self.teams),
+            "Player": bool(len(self.players)),
             "PlayerAssignment": bool(self.assignments), "Tactics": bool(self.tactics_rows),
             "TacticsFormation": bool(self.formations),
         }
-        return {t for t in self.MIRROR_TABLES
-                if loaded.get(t) and os.path.isfile(os.path.join(pesdb_out, f"{t}.bin"))}
+        stale = {t for t in self.MIRROR_TABLES
+                 if loaded.get(t) and os.path.isfile(os.path.join(pesdb_out, f"{t}.bin"))}
+        # Player.bin takes seconds to write: skip it when the copy that was loaded is already ours
+        if "Player" in stale and self.pesdb_dir is None:
+            if self.source.where(PESDB_PREFIX + "Player.bin") == f"livecpk/{os.path.basename(out_root)}":
+                stale.discard("Player")
+        return stale
 
     def stale_comp_tables(self, out_root: str) -> set[str]:
         """Kept for callers of 0.2.15 / 0.0.15; same as `stale_tables`."""
@@ -2073,7 +2108,6 @@ class PesDatabase:
                 continue
             dst = os.path.join(pesdb_out, f"{name}.bin")
             blob = self.serialize_table(name)
-            with open(dst, "wb") as fh:
-                fh.write(blob)
+            write_atomic(dst, blob)
             written.append(dst)
         return written

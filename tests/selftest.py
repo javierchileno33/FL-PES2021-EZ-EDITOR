@@ -498,6 +498,144 @@ def test_edit_file_players_and_roles() -> None:
     print("[OK] EDIT00000000: misplaced players dropped, captain & takers follow their player")
 
 
+def test_nothing_gets_damaged():
+    """The faults of 2027-01-02 (doc 24): stale Player.bin, old squads, repeated ids, damaged saves."""
+    import struct
+    import types
+
+    from pes21editor.core import backup, cpk, gamesync
+    from pes21editor.core import editfile as ef
+    from pes21editor.core import pesdb
+
+    def rec(pid, tag):
+        r = bytearray(pesdb.P_REC)
+        struct.pack_into("<I", r, 8, pid)
+        r[0x44:0x44 + len(tag)] = tag
+        return bytes(r)
+
+    # A game update (v2) under a Player.bin made from v1, with one edited and one created player
+    v1 = {p: rec(p, b"v1") for p in range(1, 11)}
+    v2 = {**v1, 2: rec(2, b"v2"), 3: rec(3, b"v2"), 11: rec(11, b"v2")}
+    live = {**v1, 3: rec(3, b"mine"), 200001: rec(200001, b"made")}
+    players, added, updated = gamesync.merge_players(live, [v2, v1])
+    assert (added, updated) == (1, 1) and players[3] == live[3] and players[2] == v2[2]
+    assert set(players) == set(range(1, 12)) | {200001}
+    assert gamesync.merge_players(players, [v2, v1]) is None  # nothing left to do
+    assert gamesync.merge_players({p: rec(p, b"other game") for p in range(1, 11)}, [v2, v1]) is None
+
+    # The archive written for programs that only read .cpk files
+    files = {"common/etc/pesdb/Player.bin": b"p" * 3000, "common/etc/pesdb/Team.bin": b"t"}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "data_extra.cpk")
+        backup.write_atomic(path, cpk.build(files))
+        arc = cpk.Cpk(path)
+        assert {n: arc.read(n) for n in arc.files} == files and os.listdir(tmp) == ["data_extra.cpk"]
+
+        # New ids: their own range, inside the engine's limit
+        db = pesdb.PesDatabase.__new__(pesdb.PesDatabase)
+        db.players = pesdb.LazyPlayerDict()
+        db.players.load_raw(rec(186534, b"last"))
+        assert db.next_player_id() == 200001
+        db.players.load_raw(rec(200001, b"a") + rec(pesdb.MAX_PLAYER_ID, b"b"))
+        assert db.next_player_id() == 200002
+
+        # Our older Player.bin must be rewritten when another folder's newer one was loaded
+        folder = os.path.join(tmp, "livecpk", "OURS", "common", "etc", "pesdb")
+        os.makedirs(folder)
+        open(os.path.join(folder, "Player.bin"), "wb").close()
+        for name in ("competitions", "comp_entries", "_reg_records", "teams", "assignments", "tactics_rows", "formations"):
+            setattr(db, name, [])
+        db.pesdb_dir = None
+        db.source = types.SimpleNamespace(where=lambda inner: "livecpk/OTHER")
+        out = os.path.join(tmp, "livecpk", "OURS")
+        assert db.stale_tables(out) == {"Player"}
+        db.source = types.SimpleNamespace(where=lambda inner: "livecpk/OURS")
+        assert db.stale_tables(out) == set()
+
+        # Changes made by another program after loading are noticed
+        edit = os.path.join(tmp, "EDIT00000000")
+        backup.write_atomic(edit, b"1")
+        watch = gamesync.FileWatch(edit, "", out)
+        watch.check()
+        backup.write_atomic(edit, b"22")
+        try:
+            watch.check()
+            raise AssertionError("change not noticed")
+        except gamesync.ChangedOutside:
+            pass
+
+    # Two league clubs and their players
+    data = bytearray(ef.GP_START + 2 * ef.GP_SIZE)
+    struct.pack_into("<H", data, 0x64, 2)
+    squads = {101: list(range(1000, 1018)), 102: list(range(2000, 2018))}
+    for i, (tid, ids) in enumerate(squads.items()):
+        struct.pack_into("<I", data, ef.T_START + i * ef.T_SIZE, tid)
+        struct.pack_into("<41I", data, ef.R_START + i * ef.R_SIZE, tid, *(ids + [0] * 22))
+        struct.pack_into("<40H", data, ef.R_START + i * ef.R_SIZE + 164, *(list(range(1, 19)) + [0] * 22))
+        struct.pack_into("<I", data, ef.L_START + i * 4, tid)
+        gp = ef.GP_START + i * ef.GP_SIZE
+        struct.pack_into("<I", data, gp, tid)
+        for preset in ef.GP_PRESET_OFFS:
+            for voff in (0, 0x21, 0x42):
+                data[gp + preset + voff:gp + preset + voff + 11] = bytes(range(11))
+        data[gp + ef.GP_LINEUP_OFF:gp + ef.GP_LINEUP_OFF + 40] = bytes(range(40))
+    for i in range(2):  # the same in-game player stored twice
+        struct.pack_into("<I", data, ef.P_START + i * ef.P_REC, 1000)
+    struct.pack_into("<H", data, 0x60, 2)
+
+    def load(raw):
+        e = ef.EditFile.__new__(ef.EditFile)
+        e.path, e.data = "", bytearray(raw)
+        e._index()
+        return e
+
+    known = set(squads[101]) | set(squads[102]) | {3000}
+    e = load(data)
+    assert set(e.problems(known)) == {("player", 1000)}
+    struct.pack_into("<2H", e.data, ef.R_START + 164, 7, 7)
+    assert set(e.problems(known)) == {("player", 1000), ("shirts", 101)}
+    assert e.repair(known) == 2 and e.problems(known) == {}
+
+    def session(**squad_ids):
+        place = [pesdb.AssignmentRecord(0, pid, tid, 0) for tid, ids in squads.items() for pid in ids]
+        sdb = types.SimpleNamespace(
+            players={p: None for p in known}, teams=dict.fromkeys(squads), assignments=place,
+            rebuild_indexes=lambda: None,
+            team_squads={int(k[1:]): [pesdb.AssignmentRecord(0, p, 0, 0) for p in v] for k, v in squad_ids.items()},
+        )
+        return types.SimpleNamespace(db=sdb, edit_file=load(data), modified_teams=set(), modified_tactics=set(),
+                                     modified_squads={int(k[1:]) for k in squad_ids}, team_formation=None)
+
+    real_fit = gamesync.rating.fit
+    gamesync.rating.fit = lambda player, role: 0
+    try:
+        # Signing a player takes him out of his old club; repeated shirt numbers are spread
+        s = session(t101=squads[101] + [2017])
+        staged = gamesync.staged_edit(s)
+        assert staged.problems(known) == {} and 2017 not in [p for p, _ in staged.squads[102]]
+        assert len(s.edit_file.squads[102]) == 18  # the loaded file is not touched until it is saved
+        # A squad that is too small, or a player nobody knows, is never written
+        for bad in (squads[101][:12], squads[101] + [999999]):
+            try:
+                gamesync.staged_edit(session(t101=bad))
+                raise AssertionError("a damaged save was accepted")
+            except ValueError as exc:
+                assert "Nothing was saved" in str(exc)
+    finally:
+        gamesync.rating.fit = real_fit
+
+    # Squads shown are the save file's, in its line-up order, and stay so when something else changes
+    s = session()
+    moved = s.edit_file
+    struct.pack_into("<I", moved.data, ef.R_START + 4 + 17 * 4, 3000)  # 1017 left, 3000 arrived
+    moved.data[ef.GP_START + ef.GP_LINEUP_OFF:ef.GP_START + ef.GP_LINEUP_OFF + 18] = bytes(range(17, -1, -1))
+    moved._index()
+    assert gamesync.use_edit_squads(s.db, moved) == 1
+    rows = sorted((a for a in s.db.assignments if a.team_id == 101), key=lambda a: a.place)
+    assert [a.player_id for a in rows] == [3000] + list(range(1016, 999, -1))
+    print("[OK] Game updates, EDIT00000000 squads and damaged saves are handled")
+
+
 def test_overall_like_the_game() -> None:
     """Overall formula of PES 2021 (FL 2027 shows Courtois at 87) and the search of the ability shift."""
     from pes21editor.core import rating
@@ -520,6 +658,7 @@ if __name__ == "__main__":
     test_team_license_flag()
     test_uniparam_kit_registration()
     test_edit_file_players_and_roles()
+    test_nothing_gets_damaged()
     test_overall_like_the_game()
     if "--ci" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"

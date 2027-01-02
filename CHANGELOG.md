@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.18
+- **After a Football Life update, the new players are no longer hidden.** Sider loads one whole `Player.bin`, so a copy made before the update covered the new one (27.1.2: 608 new players and 4,228 updated ones). The editor now notices when it opens, merges both lists keeping every player you created or edited, says so, and writes it on the next save.
+- **Squads are the ones in your save.** Squads were read from `PlayerAssignment.bin`, which stays behind when transfers come from the game, from Fldailyedit or from an update, and saving a club could undo those transfers. Now the squad, shirt numbers and line-up come from EDIT00000000, and they keep their order when another club changes.
+- **EDIT00000000 is checked before it is written.** Repeated players, gaps, repeated shirt numbers, a player in two clubs, squads under 16, a formation without a goalkeeper or a captain who is not in the squad: what has one right answer is repaired, and if something would be left wrong nothing is saved and the message says what. Files are written to a temporary copy first, so a crash never leaves half a file.
+- **Both EZ editors keep the same player list.** An older `Player.bin` in one editor's folder no longer covers the one saved by the other.
+- **Warning when another program changed the same files** while the editor was open, instead of silently undoing it.
+- **New players get ids from 200001 up** (never the ones a future update will use) and never over the engine's limit, 262143.
+- **Fldailyedit sees the players you create**: if `SPGAME\fldailyedit` exists, its `download\data_extra.cpk` is refreshed on every save.
+- Not yet verified in game.
+
 ## 0.1.17
 - **EDIT00000000: the starting XI no longer shifts when a starter leaves.** Selling or releasing a starter moved everybody after him up one place, so a club could line up with a bench goalkeeper as striker. Now the other starters keep their places and the best player of the squad for that role comes in.
 - **EDIT00000000: takers pointing to an empty squad place** (fldailyedit rejects the save for this) are given to a starter on the next save.

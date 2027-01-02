@@ -23,3 +23,20 @@ def make_backup(path: str, backup_root: str | None = None) -> str | None:
         idx += 1
     shutil.copy2(path, cand)
     return cand
+
+
+def write_atomic(path: str, blob: bytes) -> None:
+    """Write next to `path`, check it, then swap: a crash or a full disk never leaves half a file."""
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(blob)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with open(tmp, "rb") as fh:
+            if fh.read() != blob:
+                raise OSError(f"{os.path.basename(path)} could not be written correctly; the old file was kept.")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)

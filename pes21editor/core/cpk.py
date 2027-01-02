@@ -159,3 +159,42 @@ def crilayla(src: bytes) -> bytes:
             out[out_end - done] = bits(8)
             done += 1
     return bytes(out)
+
+
+def _utf_table(columns: list[tuple[str, int]], rows: list[list]) -> bytes:
+    """Build an @UTF table; column types: 0x0A string, 0x04 u32, 0x06 u64."""
+    strings = bytearray(b"\0")
+
+    def text(s: str) -> bytes:
+        at = len(strings)
+        strings.extend(s.encode("utf-8") + b"\0")
+        return struct.pack(">I", at)
+
+    head = b"".join(bytes([0x50 | typ]) + text(name) for name, typ in columns)
+    body = b"".join(
+        text(v) if typ == 0x0A else struct.pack(_FMT[typ], v) for row in rows for (_, typ), v in zip(columns, row)
+    )
+    rows_off = 24 + len(head)
+    str_off = rows_off + len(body)
+    end = str_off + len(strings)
+    table = struct.pack(">IIIIHHI", rows_off, str_off, end, 0, len(columns), len(body) // len(rows), len(rows))
+    table += head + body + bytes(strings)
+    return b"@UTF" + struct.pack(">I", len(table)) + table
+
+
+def build(files: dict[str, bytes]) -> bytes:
+    """A minimal uncompressed CPK with `files` ('dir/name' -> content)."""
+    body = bytearray()
+    rows = []
+    for path, blob in files.items():
+        body += b"\0" * (-len(body) % 0x800)
+        folder, _, name = path.rpartition("/")
+        rows.append([folder, name, len(blob), len(blob), len(body)])
+        body += blob
+    body += b"\0" * (-len(body) % 0x800)
+    toc = _utf_table(
+        [("DirName", 0x0A), ("FileName", 0x0A), ("FileSize", 4), ("ExtractSize", 4), ("FileOffset", 6)], rows
+    )
+    header = _utf_table([("ContentOffset", 6), ("TocOffset", 6)], [[0x800, 0x800 + len(body)]])
+    first = b"CPK " + bytes(4) + struct.pack("<Q", len(header)) + header
+    return first.ljust(0x800, b"\0") + bytes(body) + b"TOC " + bytes(4) + struct.pack("<Q", len(toc)) + toc

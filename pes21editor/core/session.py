@@ -5,7 +5,7 @@ import shutil
 import sys
 
 from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
-from . import backup, leagueflags, menuorder, rating, worldconf
+from . import backup, gamesync, leagueflags, menuorder, worldconf
 from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
@@ -222,6 +222,10 @@ class EditorSession:
             self.db = PesDatabase(profile.pesdb_dir)
         else:
             self.db = PesDatabase(self.game_files)
+        # Said to the user once the window is open ('' = nothing)
+        self.sync_note: str = ""
+        if not self.db.pesdb_dir:
+            self.sync_note = gamesync.update_players(self.db, self.game_files)
 
         self.edit_file: EditFile | None = None
         self.edit_error: str = ""
@@ -249,6 +253,7 @@ class EditorSession:
         self.modified_teams: set[int] = set()
         self.modified_squads: set[int] = set()
         self.modified_tactics: set[tuple[int, int]] = set()  # (team_id, variant)
+        self.watch = gamesync.FileWatch(profile.edit_file, profile.sider_dir, profile.output_livecpk_dir())
 
     @property
     def output_livecpk_dir(self) -> str:
@@ -278,30 +283,9 @@ class EditorSession:
                     self.db.teams[tid].name = tname
                     if tshort and tshort.strip() != "-":
                         self.db.teams[tid].short_name = tshort
-            # Reorder every team's squad to match the real EDIT00000000 Game Plan Starting XI
-            for tid in list(self.db.team_squads.keys()):
-                ordered = ef.ordered_squad(tid)
-                if not ordered:
-                    continue
-                by_pid = {a.player_id: a for a in self.db.team_squads[tid]}
-                new_squad = []
-                seen = set()
-                for pid, num in ordered:
-                    a = by_pid.get(pid)
-                    if a is not None and pid not in seen:
-                        if num:
-                            a.shirt_num = num
-                        new_squad.append(a)
-                        seen.add(pid)
-                for a in self.db.team_squads[tid]:
-                    if a.player_id not in seen:
-                        new_squad.append(a)
-                # CRITICAL: Do NOT mutate `a.order` here!
-                # `EDIT00000000` Game Plan stores `lineup_order[0..39]` as indices into the original
-                # `PlayerAssignment.bin` `order` sequence. Overwriting `a.order` and saving
-                # `PlayerAssignment.bin` causes FL_2027.exe to double-permute the lineup (putting
-                # bench defenders/GKs into the Starting XI).
-                dict.__setitem__(self.db.team_squads, tid, new_squad)
+            # Squads, shirt numbers and line-ups as the game uses them. `place` holds the line-up order;
+            # the `order` of PlayerAssignment.bin is only rewritten for the squads that change.
+            gamesync.use_edit_squads(self.db, ef)
         except Exception as exc:
             self.edit_error = str(exc)
             self.edit_file = None
@@ -337,10 +321,6 @@ class EditorSession:
         return [self.db.players[pid].name for pid in sorted(self.modified_players)
                 if pid in self.edit_file.player_slots and pid in self.db.players]
 
-    def _slot_fit(self, player_id: int, role: int) -> int:
-        """How good a player is in a formation role (used to replace a starter who left)."""
-        return rating.fit(self.db.players.get(player_id), role)
-
     def update_formation(self, team_id: int, variant: int, slots) -> None:
         self.db.set_team_formation(team_id, variant, slots)
         if self.edit_file is not None and team_id in self.edit_file.gp_formations:
@@ -366,6 +346,8 @@ class EditorSession:
         bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
         pesdb_dir = os.path.join(target_root, "common", "etc", "pesdb")
         tables = set(self.db.dirty_tables)
+        if out_root is None:
+            self.watch.check()
         if tables and out_root is None:
             tables |= self.db.stale_tables(target_root)
         for tbl in tables:
@@ -406,33 +388,39 @@ class EditorSession:
                         install_fl27_leagues_engine(self.profile.sider_dir, backup_root=bdir)
                     except Exception:
                         pass
+        if written and out_root is None and self.profile.game_id == "fl2027":
+            try:
+                exported = gamesync.export_for_fldailyedit(self.game_files, target_root, self.profile.edit_file)
+                if exported:
+                    written.append(exported)
+            except OSError:
+                pass  # open in Fldailyedit: refreshed on the next save
         self.db.dirty_tables.clear()
         self.modified_players.clear()
+        if out_root is None:
+            self.watch.accept()
         return written
+
+    def check_save(self) -> None:
+        """Raise, before anything is written, when the pending changes cannot be saved safely."""
+        self.watch.check()
+        if self.edit_file is not None and self.edit_file_dirty:
+            gamesync.staged_edit(self)
 
     def save_edit_file(self, dst_path: str | None = None) -> str:
         if self.edit_file is None:
             raise ValueError("EDIT00000000 is not loaded (missing file or fl_key.bin)")
         target = dst_path or self.edit_file.path
+        if dst_path is None:
+            self.watch.check()
+        staged = gamesync.staged_edit(self)  # raises before anything is written
         bdir = os.path.join(BACKUP_DIR, self.profile.game_id)
         if os.path.isfile(target):
             backup.make_backup(target, bdir)
-
-        # Player changes are saved in Player.bin (save_livecpk); clean what older versions left here.
-        self.edit_file.remove_misplaced_players(self.db.players)
-        self.edit_file.repair_roles()
-        for tid in self.modified_teams:
-            t = self.db.teams.get(tid)
-            if t is not None:
-                self.edit_file.put_team_name(tid, t.name, t.short_name)
-        for tid in self.modified_squads:
-            squad = [(a.player_id, a.shirt_num) for a in self.db.team_squads.get(tid, [])]
-            self.edit_file.put_squad(tid, squad, self._slot_fit)
-        for tid, var in self.modified_tactics:
-            slots = self.team_formation(tid, var)
-            self.edit_file.put_gameplan_formation(tid, var, slots)
-
-        saved = self.edit_file.save(target)
+        saved = staged.save(target)
+        self.edit_file = staged
+        if dst_path is None:
+            self.watch.accept()
         self.modified_teams.clear()
         self.modified_squads.clear()
         self.modified_tactics.clear()

@@ -9,6 +9,7 @@ import struct
 
 import numpy as np
 
+from .backup import write_atomic
 from .pesdb import P_REC, FormationSlot
 
 HEADER = 320
@@ -32,6 +33,13 @@ GP_NO_ROLE = 0xFF
 # Players created inside the game get ids from here up; they are never in Player.bin.
 CREATED_PLAYER_BASE = 0x80000000
 GP_VARIANT_OFFS = (0x004, 0x025, 0x046)
+# A game plan holds three presets, and each one three formations (kick-off, in possession, defending).
+GP_PRESET_OFFS = (0x004, 0x0A4, 0x144)
+# Leagues and their clubs: u32 list of team ids (0 / 0x3FFFF = empty).
+L_START = 0xA08650
+L_COUNT = 0x1230 // 4
+MIN_CLUB_SQUAD = 16  # a league club with fewer players makes the save file invalid
+MAX_SHIRT = 999
 
 
 class _MT:
@@ -202,7 +210,10 @@ class EditFile:
 
         if len(self.data) < R_START:
             raise ValueError("Unexpected EDIT00000000 layout")
+        self._index()
 
+    def _index(self) -> None:
+        """Read players, teams, squads and game plans from `self.data`."""
         self.edited_player_count = struct.unpack_from("<H", self.data, 0x60)[0]
         self.team_count = struct.unpack_from("<H", self.data, 0x64)[0]
 
@@ -309,14 +320,17 @@ class EditFile:
             bytes(self.data[P_START + i * P_REC:P_START + (i + 1) * P_REC]) for i in range(count) if i not in bad
         )
         self.data[P_START:P_START + count * P_REC] = kept + b"\0" * (len(bad) * P_REC)
-        self.edited_player_count = count - len(bad)
-        struct.pack_into("<H", self.data, 0x60, self.edited_player_count)
+        self._recount_players(count - len(bad))
+        return len(bad)
+
+    def _recount_players(self, count: int) -> None:
+        self.edited_player_count = count
+        struct.pack_into("<H", self.data, 0x60, count)
         self.player_slots = {}
         for i in range(self.edited_player_count):
             pid = struct.unpack_from("<I", self.data, P_START + i * P_REC)[0]
             if pid:
                 self.player_slots.setdefault(pid, i)
-        return len(bad)
 
     def put_team_name(self, team_id: int, name: str, short_name: str) -> bool:
         slot = self.team_slots.get(team_id)
@@ -373,11 +387,47 @@ class EditFile:
                 changed += 1
         return changed
 
+    @staticmethod
+    def _clean_squad(squad) -> list[tuple[int, int]]:
+        """The squad without empty or repeated players, and with one shirt number each (first one keeps it)."""
+        out: list[tuple[int, int]] = []
+        seen: set[int] = set()
+        taken = {num for _, num in squad if 0 < num <= MAX_SHIRT}
+        used: set[int] = set()
+        for pid, num in squad:
+            if not pid or pid in seen:
+                continue
+            seen.add(pid)
+            if num and (num in used or num > MAX_SHIRT):
+                num = next(n for n in range(1, MAX_SHIRT + 1) if n not in taken)
+                taken.add(num)
+            used.add(num)
+            out.append((pid, num))
+        return out
+
+    def release_elsewhere(self, team_id: int, player_ids, fit=None, keep=()) -> list[int]:
+        """A player signed by a league club leaves the other league club that still lists him.
+
+        National teams and the clubs in `keep` are not touched. Returns the clubs that changed.
+        """
+        clubs = set(self.league_clubs())
+        if team_id not in clubs:
+            return []
+        signed = set(player_ids)
+        changed = []
+        for tid in sorted(clubs - {team_id} - set(keep)):
+            squad = self.ordered_squad(tid)
+            if any(pid in signed for pid, _ in squad):
+                self.put_squad(tid, [x for x in squad if x[0] not in signed], fit)
+                changed.append(tid)
+        return changed
+
     def put_squad(self, team_id: int, squad: list[tuple[int, int]], fit=None) -> bool:
         slot = self.squad_slots.get(team_id)
         if slot is None:
             return False
         off = R_START + slot * R_SIZE
+        squad = self._clean_squad(squad)
         if fit is not None and team_id in self.gp_formations:
             squad = self._keep_eleven(team_id, squad, fit)
         trimmed = squad[:40]
@@ -445,12 +495,111 @@ class EditFile:
         out[self._data_off:self._data_off + self._data_len] = enc_data
         return bytes(out)
 
+    def league_clubs(self) -> list[int]:
+        """Team ids listed in the save's league table (a club listed twice appears twice)."""
+        if len(self.data) < L_START + L_COUNT * 4:
+            return []
+        return [t for t in struct.unpack_from(f"<{L_COUNT}I", self.data, L_START) if t and t in self.teams]
+
+    def problems(self, known_ids=None) -> dict[tuple, str]:
+        """Everything that makes the save inconsistent: {key: message}, empty when it is sound.
+
+        The same things the game and other editors rely on: no repeated ids, squads without gaps, one
+        club per player, a full starting XI with one keeper place, and captain / takers in the squad.
+        `known_ids` (Player.bin ids) also checks that every squad player exists.
+        """
+        out: dict[tuple, str] = {}
+        name = lambda tid: self.teams.get(tid, ("", ""))[0] or str(tid)  # noqa: E731
+        d = self.data
+        seen: set[int] = set()
+        for i in range(min(self.edited_player_count, P_MAX)):
+            pid = struct.unpack_from("<I", d, P_START + i * P_REC)[0]
+            if pid and pid in seen:
+                out["player", pid] = f"edited player {pid} is stored twice"
+            seen.add(pid)
+        rosters: dict[int, tuple] = {}
+        for tid, slot in self.squad_slots.items():
+            off = R_START + slot * R_SIZE
+            ids = struct.unpack_from("<40I", d, off + 4)
+            nums = struct.unpack_from("<40H", d, off + 164)
+            rosters[tid] = ids
+            pids = [p for p in ids if p]
+            shirts = [n for p, n in zip(ids, nums) if p and n]
+            if any(ids[len(pids):]):
+                out["gap", tid] = f"{name(tid)}: empty places in the middle of the squad"
+            if len(set(pids)) != len(pids):
+                out["repeat", tid] = f"{name(tid)}: the same player is twice in the squad"
+            if len(set(shirts)) != len(shirts):
+                out["shirts", tid] = f"{name(tid)}: two players share a shirt number"
+            if any(n > MAX_SHIRT for n in shirts):
+                out["shirt", tid] = f"{name(tid)}: shirt number over {MAX_SHIRT}"
+            if known_ids is not None:
+                for p in pids:
+                    if p < CREATED_PLAYER_BASE and p not in known_ids and p not in self.player_slots:
+                        out["unknown", p] = f"{name(tid)}: player {p} is not in the game's player list"
+        clubs = self.league_clubs()
+        owner: dict[int, int] = {}
+        for tid in dict.fromkeys(clubs):
+            if clubs.count(tid) > 1:
+                out["league", tid] = f"{name(tid)} is in two leagues"
+            pids = [p for p in rosters.get(tid, ()) if p]
+            if len(pids) < MIN_CLUB_SQUAD:
+                out["small", tid] = f"{name(tid)} has {len(pids)} players (a league club needs at least {MIN_CLUB_SQUAD})"
+            for p in pids:
+                if owner.setdefault(p, tid) != tid:
+                    out["clubs", p] = f"player {p} is in two clubs: {name(owner[p])} and {name(tid)}"
+        for tid, slot in self.gp_slots.items():
+            ids = rosters.get(tid)
+            size = sum(1 for p in ids if p) if ids else 0
+            if not size:
+                continue
+            gp = GP_START + slot * GP_SIZE
+            lineup = list(d[gp + GP_LINEUP_OFF:gp + GP_LINEUP_OFF + 40])
+            if len(set(lineup[:size])) != size or any(i >= 40 or not ids[i] for i in lineup[:size]):
+                out["lineup", tid] = f"{name(tid)}: the line-up points to empty squad places"
+            for preset in GP_PRESET_OFFS:
+                for voff in (0, 0x21, 0x42):
+                    if d[gp + preset + voff:gp + preset + voff + 11].count(0) != 1:
+                        out["keeper", tid] = f"{name(tid)}: a formation does not have exactly one goalkeeper place"
+            for r in d[gp + GP_ROLE_OFF:gp + GP_ROLE_OFF + GP_ROLE_COUNT]:
+                if r != GP_NO_ROLE and (r >= 40 or not ids[r]):
+                    out["role", tid] = f"{name(tid)}: captain or a taker points to an empty squad place"
+        return out
+
+    def repair(self, known_ids, fit=None) -> int:
+        """Fix what has only one right answer: bad player entries, gaps, repeated players and shirts,
+        line-ups and roles pointing nowhere. Returns how many things were fixed."""
+        fixed = self.remove_misplaced_players(known_ids)
+        fixed += self._drop_repeated_players()
+        teams = {key[1] for key in self.problems() if key[0] in ("gap", "repeat", "shirts", "shirt", "lineup")}
+        for tid in sorted(teams):
+            self.put_squad(tid, self.ordered_squad(tid), fit)
+        return fixed + len(teams) + self.repair_roles()
+
+    def _drop_repeated_players(self) -> int:
+        """Keep only the first entry of each edited player."""
+        seen: set[int] = set()
+        kept = bytearray()
+        count = min(self.edited_player_count, P_MAX)
+        for i in range(count):
+            rec = self.data[P_START + i * P_REC:P_START + (i + 1) * P_REC]
+            pid = struct.unpack_from("<I", rec)[0]
+            if pid and pid in seen:
+                continue
+            seen.add(pid)
+            kept += rec
+        dropped = count - len(kept) // P_REC
+        if dropped:
+            self.data[P_START:P_START + count * P_REC] = kept + b"\0" * (dropped * P_REC)
+            self._recount_players(count - dropped)
+        return dropped
+
     def save(self, dst_path: str | None = None) -> str:
         target = dst_path or self.path
         blob = self.encrypt_bytes()
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-        with open(target, "wb") as fh:
-            fh.write(blob)
+        write_atomic(target, blob)
+        self._raw_file = bytearray(blob)
         return target
 
 
