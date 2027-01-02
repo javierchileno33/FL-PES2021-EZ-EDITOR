@@ -358,6 +358,8 @@ class EditFile:
         gone = [i for i, pid in enumerate(old[:11]) if pid not in new]
         if not gone or len(new) != len(squad) or len(squad) < 11 or [p for p, _ in squad[:len(stay)]] != stay:
             return squad
+        if len(stay) * 2 < len(old):
+            return squad  # a whole new squad (another club imported over this one) brings its own XI
         eleven = [pid if pid in new else None for pid in old[:11]]
         rest = [pid for pid, _ in squad if pid not in eleven]
         slots = self.gp_formations[team_id][0]
