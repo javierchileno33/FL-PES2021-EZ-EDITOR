@@ -944,8 +944,8 @@ def test_sider_modules_installer() -> None:
     print("[OK] FL Mod Studio modules installer")
 
 
-def test_import_into_empty_club() -> None:
-    """A team file over a club with no players (all released) creates them; a short squad is completed."""
+def test_import_keeps_other_clubs_players() -> None:
+    """A team file brings its own players: ids with somebody else's face, or used by other teams, stay out."""
     import base64
     import tempfile
     import types
@@ -954,34 +954,61 @@ def test_import_into_empty_club() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         db = _tiny_db(tmp)
-    touched = []
+    cpks = []
+    nothing = lambda _x: None  # noqa: E731
     ses = types.SimpleNamespace(
-        db=db, profile=types.SimpleNamespace(output_livecpk_dir=lambda: ""), mark_team_modified=touched.append,
-        mark_player_modified=touched.append, mark_squad_modified=touched.append)
+        db=db, profile=types.SimpleNamespace(output_livecpk_dir=lambda: ""), game_files=types.SimpleNamespace(cpks=cpks),
+        mark_team_modified=nothing, mark_player_modified=db.mark_player_dirty, mark_squad_modified=nothing)
 
-    def payload(n, tag):
-        rows = []
-        for i in range(n):
-            rec = P.PlayerRecord.from_bytes(bytes(P.P_REC))
-            rec.names = [f"{tag} {i}"] * len(rec.names)
-            rows.append({"shirt_num": i + 1, "raw_b64": base64.b64encode(rec.to_bytes()).decode()})
-        return {"name": tag, "players": rows}
+    def record(name, height=180):
+        rec = P.PlayerRecord.from_bytes(bytes(P.P_REC))
+        rec.names, rec.height = [name] * len(rec.names), height
+        return rec.to_bytes()
+
+    def load(tid, n, tag, start=0):
+        rows = [{"shirt_num": i + 1, "raw_b64": base64.b64encode(record(f"{tag} {i}")).decode()}
+                for i in range(start, n)]
+        rep = team_io.apply_team_payload(ses, tid, {"name": tag, "players": rows})
+        return rep["players_updated"], rep["players_created"], rep["players_restored"]
 
     def squad(tid):
-        return [(db.players[a.player_id].names[0], a.shirt_num) for a in db.team_squads[tid]]
+        return [db.players[a.player_id].name for a in db.team_squads.get(tid, [])]
 
-    assert not db.team_squads.get(5)
-    rep = team_io.apply_team_payload(ses, 5, payload(20, "New"))
-    assert (rep["players_updated"], rep["players_created"]) == (0, 20)
-    assert squad(5) == [(f"New {i}", i + 1) for i in range(20)]
-    ids = [a.player_id for a in db.team_squads[5]]
-    assert len(set(ids)) == 20 and set(ids) <= set(touched)
+    def ids(tid):
+        return [a.player_id for a in db.team_squads[tid]]
 
-    rep = team_io.apply_team_payload(ses, 5, payload(45, "Long"))  # keeps the ids it had, stops at the game's limit
-    assert (rep["players_updated"], rep["players_created"]) == (20, 20)
-    assert squad(5) == [(f"Long {i}", i + 1) for i in range(40)]
-    assert [a.player_id for a in db.team_squads[5]][:20] == ids
-    print("[OK] import into an empty club")
+    # empty club, and never more than the game's limit
+    assert load(5, 45, "New") == (0, 40, 0)
+    assert squad(5) == [f"New {i}" for i in range(40)] and [a.shirt_num for a in db.team_squads[5]][:3] == [1, 2, 3]
+    # again: same people, same ids
+    before = ids(5)
+    assert load(5, 40, "New") == (40, 0, 0) and ids(5) == before
+
+    # a club that shares its players with another one
+    stars = [db.create_player_from_raw(record(f"Star {i}", 190)).id for i in range(20)]
+    for tid in (6, 7):
+        for pid in stars:
+            db.add_player_to_team(pid, tid)
+    assert load(7, 18, "Kid") == (0, 18, 0)
+    assert squad(7) == [f"Kid {i}" for i in range(18)] and ids(6) == stars and squad(6)[0] == "Star 0"
+    assert not set(ids(7)) & set(stars)
+
+    # damage of an older version: the shared players were overwritten. Importing again repairs them
+    raw = b"".join(db.players[p].to_bytes() for p in stars)
+    cpks.append(types.SimpleNamespace(files={"common/etc/pesdb/Player.bin": 0}, read=lambda _n: P.wesys_pack(raw)))
+    for n, pid in enumerate(stars):
+        bad = P.PlayerRecord.from_bytes(record(f"Old {n}"))
+        bad.id = pid
+        bad.to_bytes()
+        db.players[pid] = bad
+        db.add_player_to_team(pid, 8)
+    assert squad(6)[0] == "Old 0"
+    assert load(8, 20, "Old") == (0, 20, 20)
+    assert squad(6) == [f"Star {i}" for i in range(20)] and ids(6) == stars
+    assert squad(8) == [f"Old {i}" for i in range(20)] and not set(ids(8)) & set(stars)
+    # a short file leaves the club with the game's minimum
+    assert load(8, 3, "Few") == (0, 3, 0) and len(squad(8)) == 16
+    print("[OK] import a team without touching other clubs' players")
 
 
 if __name__ == "__main__":
@@ -995,7 +1022,7 @@ if __name__ == "__main__":
     test_overall_like_the_game()
     test_new_competitions_and_world_file()
     test_sider_modules_installer()
-    test_import_into_empty_club()
+    test_import_keeps_other_clubs_players()
     if "--ci" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtWidgets import QApplication

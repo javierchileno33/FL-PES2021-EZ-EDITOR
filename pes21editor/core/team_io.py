@@ -8,7 +8,7 @@ import os
 from PIL import Image
 
 from . import backup
-from .pesdb import FormationSlot, PlayerRecord
+from .pesdb import P_REC, FormationSlot, PlayerRecord, wesys_unpack
 
 
 def fit_emblem_png(img: Image.Image, size: int) -> Image.Image:
@@ -31,7 +31,7 @@ def fit_emblem_png(img: Image.Image, size: int) -> Image.Image:
     return canvas
 
 
-MAX_SQUAD = 40  # the game's limit of players per club
+MIN_SQUAD, MAX_SQUAD = 16, 40  # players the game accepts per club
 
 # Real crest names, then the fake-crest names an unlicensed club (Team.bin +0x54 = 0x04) is drawn with.
 EMBLEM_SIZES = (
@@ -249,6 +249,85 @@ def import_team_into(session, team_id: int, src_path: str) -> dict:
     return apply_team_payload(session, team_id, payload)
 
 
+def _original_players(game_files) -> dict[int, bytes]:
+    """{player id: record} of the newest Player.bin inside the game's own .cpk files (no Sider copies)."""
+    inner = "common/etc/pesdb/Player.bin"
+    for arc in getattr(game_files, "cpks", None) or []:
+        if inner in arc.files:
+            raw = wesys_unpack(arc.read(inner))[0]
+            return {int.from_bytes(raw[k + 8:k + 12], "little"): raw[k:k + P_REC]
+                    for k in range(0, len(raw) - P_REC + 1, P_REC)}
+    return {}
+
+
+def _same_person(a: PlayerRecord, b: PlayerRecord) -> bool:
+    return a.name.strip().casefold() == b.name.strip().casefold()
+
+
+def _overwritten(current: PlayerRecord, original: bytes | None) -> bool:
+    """True when the game's own record of this id is somebody else (an old import wrote over him)."""
+    if original is None:
+        return False
+    o = PlayerRecord.from_bytes(original)
+    return not _same_person(o, current) and (o.nation, o.height, o.foot) != (current.nation, current.height, current.foot)
+
+
+def _replace_squad(session, team_id: int, rows: list[dict]) -> dict:
+    """Make the squad of ``team_id`` the players of the file, in the file's order.
+
+    A player the club already has (same name) is updated and keeps his id. Everybody else comes in as a
+    new player: faces, minifaces and callnames go by id, and the old player may be in other teams too
+    (*Create new team* shares the squad of the copied club). Players that leave stay in their other
+    teams, or without a club. Where an older version wrote over a player of the game, he gets his own
+    record back.
+    """
+    db = session.db
+    out = {"players_updated": 0, "players_created": 0, "players_restored": 0, "player_ids": []}
+    if not rows:
+        return out
+    originals = _original_players(getattr(session, "game_files", None))
+    old = list(db.team_squads.get(team_id, []))
+    free = [a.player_id for a in old if a.player_id in db.players]
+    ids: list[int] = []
+    for row in rows:
+        imp = PlayerRecord.from_bytes(base64.b64decode(row["raw_b64"]))
+        pid = next((p for p in free if _same_person(db.players[p], imp)), None)
+        if pid is not None:
+            free.remove(pid)
+            if _overwritten(db.players[pid], originals.get(pid)):
+                db.players[pid] = PlayerRecord.from_bytes(originals[pid])
+                session.mark_player_modified(pid)
+                out["players_restored"] += 1
+                pid = None
+        if pid is None:
+            pid = db.create_player_from_raw(imp.to_bytes()).id
+            out["players_created"] += 1
+        else:
+            imp.id = pid
+            imp.to_bytes()
+            db.players[pid] = imp
+            out["players_updated"] += 1
+        session.mark_player_modified(pid)
+        ids.append(pid)
+    out["player_ids"] = list(ids)
+    ids += free[:max(0, MIN_SQUAD - len(ids))]  # a short file must not leave the club under the game's minimum
+
+    numbers = {a.player_id: a.shirt_num for a in old}
+    for pid in {a.player_id for a in old} - set(ids):
+        db.remove_player_from_team(pid, team_id)
+    for pid in ids:
+        db.add_player_to_team(pid, team_id, numbers.get(pid, 0))
+    for pid, row in zip(ids, rows):
+        if row.get("shirt_num"):
+            db.set_shirt_number(team_id, pid, int(row["shirt_num"]))
+    squad = {a.player_id: a for a in db.team_squads[team_id]}
+    for place, pid in enumerate(ids):
+        squad[pid].order = place
+    db.rebuild_indexes()
+    session.mark_squad_modified(team_id)
+    return out
+
+
 def apply_team_payload(session, team_id: int, payload: dict) -> dict:
     """Apply a ``fl27team`` payload (also the ``team.json`` inside a ``.fl27pack``) to ``team_id``."""
     team = session.db.teams[team_id]
@@ -273,48 +352,7 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         if len(slots) == 11:
             session.update_formation(team_id, 0, slots)
 
-    # Import players into existing squad slots (preserving IDs so assignments stay valid). A club with
-    # fewer players than the file (or none: all released) gets the missing ones as new players.
-    imported_players = payload.get("players", [])
-    cur_squad = list(session.db.team_squads.get(team_id, []))
-    updated_count = created_count = 0
-    for idx, pdata in enumerate(imported_players[:MAX_SQUAD]):
-        if idx >= len(cur_squad):
-            new_p = session.db.create_player_from_raw(base64.b64decode(pdata["raw_b64"]))
-            session.db.add_player_to_team(new_p.id, team_id, int(pdata.get("shirt_num") or 0))
-            session.mark_player_modified(new_p.id)
-            created_count += 1
-            continue
-        target_p = session.db.players.get(cur_squad[idx].player_id)
-        if target_p is None:
-            continue
-        raw = base64.b64decode(pdata["raw_b64"])
-        imp = PlayerRecord.from_bytes(raw)
-        orig_id = target_p.id
-        target_p.names = list(imp.names)
-        target_p.reg_pos = imp.reg_pos
-        target_p.height = imp.height
-        target_p.weight = imp.weight
-        target_p.age = imp.age
-        target_p.nation = imp.nation
-        target_p.foot = imp.foot
-        target_p.weak_use = imp.weak_use
-        target_p.weak_acc = imp.weak_acc
-        target_p.form = imp.form
-        target_p.injury = imp.injury
-        target_p.style = imp.style
-        target_p.pos_rating = list(imp.pos_rating)
-        target_p.abil = list(imp.abil)
-        target_p.skill = list(imp.skill)
-        target_p.raw = bytearray(imp.raw)
-        target_p.id = orig_id
-        target_p.to_bytes()
-        session.mark_player_modified(orig_id)
-        if pdata.get("shirt_num"):
-            session.db.set_shirt_number(team_id, orig_id, int(pdata["shirt_num"]))
-        updated_count += 1
-    if updated_count or created_count:
-        session.mark_squad_modified(team_id)
+    rep = _replace_squad(session, team_id, payload.get("players", [])[:MAX_SQUAD])
 
     emblem_written = False
     if payload.get("emblem_b64") and session.profile.output_livecpk_dir():
@@ -327,4 +365,4 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         session.game_files.invalidate_crest(team_id)
         emblem_written = True
 
-    return {"players_updated": updated_count, "players_created": created_count, "emblem_written": emblem_written}
+    return {**rep, "emblem_written": emblem_written}
