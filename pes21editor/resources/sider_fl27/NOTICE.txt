@@ -1,0 +1,2 @@
+fl26caps, fl26regs2000, fl26hdr255 and fl26slots465 come from FL Mod Studio 0.5.0 (see ../sider_pack/NOTICE.txt),
+unmodified. fl26regs2000 and fl26slots465 are its fl26regs2000.fl27 and fl26slots250.fl27.

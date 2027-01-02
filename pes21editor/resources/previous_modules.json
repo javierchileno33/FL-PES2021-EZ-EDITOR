@@ -1,0 +1,68 @@
+{
+ "fl26caps.lua": [
+  "f6fa82e16dbe4c9a0494201ce56afe8e2f5db14b5f0ac11f400e0c796076b222"
+ ],
+ "fl26catlist.lua": [
+  "c7940b84307cc27c1335dc6e51d626cc7173e8423b1164f467f859fe77ff5b80"
+ ],
+ "fl26chain.dll": [
+  "7788976f852cedd11ec516a9b0d607be9639099b7edb67a536b5e59c04e3febc"
+ ],
+ "fl26chain.lua": [
+  "ff71c691dd77848fd95ae99d398bdbd38392f2aac988d8dfc59c16670f90da0a"
+ ],
+ "fl26clubs.dll": [
+  "8148f8a812c845c513e26ab689d6405906384f762d8c24e0fe59d74e1dcb41d4"
+ ],
+ "fl26clubs.lua": [
+  "82394370a7a87b943b1f974b4777a66fd138d0d706e58d27833ea6cf78a1e5b6"
+ ],
+ "fl26compcache.dll": [
+  "0b64afd5de1dac8e764150e139e6669bd9ac36e9c7d5e355b0ee7ddc1e48d589"
+ ],
+ "fl26comptab.lua": [
+  "d6dcd923b4a89635afc0436449ed8f4e3b228e681aa031a35d7741fc4f2edfba"
+ ],
+ "fl26confgroups.dll": [
+  "3cfdb47144af7523feec059afb62b74decc94987faeb3450c9fbe1768759e131"
+ ],
+ "fl26confgroups.lua": [
+  "51992818f37190f76288e2bf8cadcaa328d3444fd2c8cee3cbce4df63b855cc8"
+ ],
+ "fl26editlist.lua": [
+  "fe00a9057afb0dc777c8081b40651891d5bc8d7ce766f7777fa9e134e410ed00"
+ ],
+ "fl26guards.lua": [
+  "817d117e75cedc7f2687b7b2dc768e3ebe504e9bcb8dcd810a151bc8cddd1b52"
+ ],
+ "fl26join.dll": [
+  "dcac59e5f6d9966bb115df4d37ba7d6690690f1aa7c6b68acb908d158503e3d2"
+ ],
+ "fl26joindll.lua": [
+  "d5d16e03ca02a080e8c446a577fb54b17a84c5bbcf9a3e0e64c68fc22c1570e0"
+ ],
+ "fl26lateguards.lua": [
+  "e6b376188d0ae8382471596448695d6a92ea86433a2e70a7df2c59ddbc182dfc"
+ ],
+ "fl26match.dll": [
+  "9324327262a50a5f10b96048ddfde9eae81914463bfd87cdf577179775856e8f"
+ ],
+ "fl26regen.dll": [
+  "db6fec6bbb6fe2abe0b4fc374ce6c2548023a99b88f9f86bc3fc1220fb04714f"
+ ],
+ "fl26regen.lua": [
+  "a33c259d261ea7ed5a01a9d39e25e6045d419feec681b94909f5384ae27ae1bd"
+ ],
+ "fl26seasonend.lua": [
+  "d65e33999d713bcdf4298c4299b592ae7e38214234292b496686bf4ed140033b"
+ ],
+ "fl26slotnames.lua": [
+  "86c3eb75d552348c3621848b9837a58249d7c0bd05c230ce9b7fe6efcb0de881"
+ ],
+ "fl26swiss.dll": [
+  "064ac409919a3cfd18d4382ae45d001b86333a33555576e5f3dc3ca0920098b9"
+ ],
+ "fl26swiss.lua": [
+  "123b342d5c71cdda33ba45316f3fbe92b756923618e1ec150f44f952f57cc26e"
+ ]
+}

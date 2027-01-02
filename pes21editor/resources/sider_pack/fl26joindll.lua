@@ -96,13 +96,37 @@ local RUNTIME_CONF = { [2] = 1, [3] = 2, [4] = 5, [5] = 6, [6] = 3, [7] = 0 }
 -- One table per league -- id, then whatever the line gives: cid, region, country, slot, tier,
 -- above, promote, demote, clubs, legs (numbers), name (text) -- in file order. nil when
 -- there is no file: the module then keeps the built-in list above.
+-- lab (21/11/2026, from the 0.3.0 lab): `jline <export> <numbers>` -> fl26join.dll's export int f(const uint32_t*, int)
+-- (the regional pyramid mover fl26_join_regional / rflags / rdown / rpool / rshape, the late league fl26_join_rlate)
+local function world_lines(ctx, key)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  if not f then return {} end
+  local out = {}
+  for line in f:lines() do
+    local name, rest = line:match("^%s*" .. key .. "%s+([%w_]+)%s*(.*)$")
+    if name then
+      local v = {}
+      for x in rest:gmatch("%d+") do v[#v + 1] = tonumber(x) end
+      out[#out + 1] = { name, v }
+    end
+  end
+  f:close()
+  return out
+end
+
 local function read_world(ctx)
   local sep = string.char(92)
   local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
   local f = io.open(path, "r")
   if not f then return nil end
   local leagues, regular, groups, seasons, gsupers = {}, {}, {}, {}, {}
+  local cup_rollback = false
+  local ssum = {}            -- B565: seasonsum <total> parts=<half>,<half>, { total, half, half }
   for line in f:lines() do
+    if line:match("^%s*leagues_probe%s+[12]%s") or line:match("^%s*central_probe%s+[1234]%s")
+        or line:match("^%s*caribbean%s+[123]%s") then cup_rollback = true end
     -- `gsuper <reg> league= cup= region= conf=`: a super cup Build gave a league of the game,
     -- which has no league line of its own to carry it as scup=
     local gs, grest = line:match("^%s*gsuper%s+(%d+)(.*)$")
@@ -114,6 +138,12 @@ local function read_world(ctx)
     -- `season <region> <type>`: the region's season type, 0 August-May, 1 January-December
     local sr, st = line:match("^%s*season%s+(%d+)%s+(%d+)")
     if sr then seasons[tonumber(sr)] = tonumber(st) end
+    local sst, sparts = line:match("^%s*seasonsum%s+(%d+)%s+parts=([%d,]+)")
+    if sst then
+      local e = { tonumber(sst) }
+      for v in sparts:gmatch("%d+") do e[#e + 1] = tonumber(v) end
+      ssum[#ssum + 1] = e
+    end
     local tot, reg = line:match("^%s*split%s+(%d+)%s+regular=(%d+)")
     if tot then
       regular[tonumber(tot)] = tonumber(reg)
@@ -122,16 +152,18 @@ local function read_world(ctx)
       groups[tonumber(tot)] = g
     end
     local id, rest = line:match("^%s*league%s+(%d+)(.*)$")
-    if id then
+    if id and (rest == "" or rest:match("^%s")) then      -- a whole id: "league 12tail" is no league
       local L = { id = tonumber(id) }
       local name = rest:match("%sname=(.-)%s*$")
       if name then L.name = name; rest = rest:gsub("%sname=.*$", "") end
-      for k, v in rest:gmatch("(%a+)=(%-?%d+)") do L[k] = tonumber(v) end
+      for k, v in rest:gmatch("(%a+)=(%S*)") do          -- whole numbers, as fl26world.read_world
+        if v:match("^%-?%d+$") then L[k] = tonumber(v) end
+      end
       leagues[#leagues + 1] = L
     end
   end
   f:close()
-  return leagues, regular, groups, seasons, gsupers
+  return leagues, regular, groups, seasons, gsupers, cup_rollback, ssum
 end
 
 -- Shipped regions whose season is the calendar year (season type 1 in the exe's region table
@@ -230,6 +262,7 @@ function m.init(ctx)
     typedef int  (*fl26_join_teardown_extra_t)(const uint16_t*, int);
     typedef int  (*fl26_join_calendar_t)(const uint16_t*, int);
     typedef int  (*fl26_join_cal_pairs_t)(const uint16_t*, int);
+    typedef int  (*fl26_join_watch_t)(const uint16_t*, int);
     typedef int  (*fl26_join_builder_extra_t)(const uint16_t*, int);
     typedef int  (*fl26_join_cal_cups_t)(const uint16_t*, int);
     typedef int  (*fl26_join_builder_conf_t)(const uint16_t*, int);
@@ -262,7 +295,7 @@ function m.init(ctx)
   dll_stats = ffi.cast("fl26_join_stats_t", ps)
   logbuf, statbuf = ffi.new("char[4096]"), ffi.new("uint32_t[8]")
 
-  local world, regular, groups, seasons, gsupers = read_world(ctx)
+  local world, regular, groups, seasons, gsupers, cup_rollback, ssum = read_world(ctx)
   SEASONS = seasons or {}
 
   BUILDER_EXTRA = {}
@@ -345,7 +378,9 @@ function m.init(ctx)
       -- ... but they are closed in July with the rest: left open, the Clausura kept its played
       -- matches and its season into the second season, and that finished season is the one the
       -- Apertura asks for in September (fl26join reg_post).
-      if (L.exhibition or 0) == 0 and groups[L.id] then
+      -- fase 6 (the Liga FUTVE's phase 4): not a January-December league's -- its phases are closed
+      -- at New Year with it (CAL below), so the Apertura's results stay on the calendar all year
+      if (L.exhibition or 0) == 0 and groups[L.id] and not cal_region(L.region) then
         for _, g in ipairs(groups[L.id]) do TD_EXTRA[#TD_EXTRA + 1] = g end
       end
     end
@@ -359,7 +394,17 @@ function m.init(ctx)
     log(string.format("fl26joindll: world file -- %d leagues%s%s", #IDS - phases + shown,
                       phases > 0 and string.format(" (+%d split phase(s) registered with them)", phases) or "",
                       shown > 0 and string.format(", %d exhibition only (not registered)", shown) or ""))
-    if #IDS == 0 then log("fl26joindll: the world has no leagues -- nothing to register"); return end
+    if #IDS == 0 then
+      if cup_rollback then
+        local entry = ffi.C.GetProcAddress(h, "fl26_join_install_rollback")
+        if entry == nil then error("fl26joindll: cup rollback requires the matching DLL") end
+        local base = ffi.cast("uint64_t", ffi.C.GetModuleHandleA(nil))
+        local status = tonumber(ffi.cast("int (*)(uint64_t)", entry)(base))
+        if status ~= 0 then error("fl26joindll: cup rollback hook failed (" .. status .. ")") end
+        log("fl26joindll: installed cup rollback with zero added leagues")
+      end
+      return
+    end
   end
   idbuf = ffi.new("uint16_t[?]", #IDS)
   for i, v in ipairs(IDS) do idbuf[i - 1] = v end
@@ -432,7 +477,13 @@ function m.init(ctx)
     end
     local CAL = {}
     for _, L in ipairs(world or {}) do
-      if cal_region(L.region) and (L.exhibition or 0) == 0 then CAL[#CAL + 1] = L.id end
+      if cal_region(L.region) and (L.exhibition or 0) == 0 then
+        CAL[#CAL + 1] = L.id
+        -- fase 6 (the Liga FUTVE's phase 4): a January-December split's phases go with their
+        -- league -- kept out of the July teardown, closed at New Year, let in again with it on day 41
+        if regular[L.id] then CAL[#CAL + 1] = regular[L.id] end
+        for _, g in ipairs(groups[L.id] or {}) do CAL[#CAL + 1] = g end
+      end
     end
     local SP = {}
     for r, t in pairs(SEASONS) do if r >= 0 and r < 256 and t >= 0 and t <= 3 then SP[#SP + 1] = { r, t } end end
@@ -445,6 +496,16 @@ function m.init(ctx)
         local k = tonumber(ffi.cast("fl26_join_season_types_t", pst)(sbuf, #SP))
         if k < 0 then log(string.format("fl26joindll: season types NOT set (status %d) -- see fl26join.log", k))
         else log(string.format("fl26joindll: %d region(s) given their season type by the world file", k)) end
+      end
+    end
+    for _, x in ipairs(world_lines(ctx, "jline")) do   -- lab 21/11/2026
+      local fn = ffi.C.GetProcAddress(h, x[1])
+      if fn == nil then log("fl26joindll: jline -- this DLL has no " .. x[1] .. "; the line is not used")
+      else
+        local b = ffi.new("uint32_t[?]", math.max(#x[2], 1))
+        for i, y in ipairs(x[2]) do b[i - 1] = y end
+        local k = tonumber(ffi.cast("int(*)(const uint32_t*, int)", fn)(b, #x[2]))
+        log(string.format("fl26joindll: jline %s (%d values) -> %d", x[1], #x[2], k))
       end
     end
     if #CAL > 0 then
@@ -506,6 +567,35 @@ function m.init(ctx)
           local n = tonumber(ffi.cast("fl26_join_cal_pairs_t", pp)(pbuf, #PAIRS))
           log(string.format("fl26joindll: %d January-December pair(s) exchanged at New Year: %s", n, table.concat(txt, ", ")))
         end
+      end
+    end
+    -- B565 (observation only): a season of two tournaments of the game (seasonsum: Colombia's 119
+    -- = 168 + 169) with leagues of ours under it -- its lists and tables are logged at New Year
+    -- and at the season builds, to see what the game does with them before anything is exchanged
+    if ssum and #ssum > 0 then
+      local W, seen = {}, {}
+      local function add(v) if v and not seen[v] and #W < 16 then seen[v] = true; W[#W + 1] = v end end
+      for _, e in ipairs(ssum) do
+        local mine = {}
+        for _, v in ipairs(e) do mine[v] = true end
+        local under = {}
+        for _, L in ipairs(world or {}) do if L.above and mine[L.above] then under[#under + 1] = L.id end end
+        if #under > 0 then
+          for _, v in ipairs(e) do add(v) end
+          for _, u in ipairs(under) do
+            add(u)
+            for _, L in ipairs(world or {}) do if L.above == u then add(L.id) end end
+          end
+        end
+      end
+      local pw = #W > 0 and ffi.C.GetProcAddress(h, "fl26_join_watch") or nil
+      if pw ~= nil then
+        local wbuf = ffi.new("uint16_t[?]", #W)
+        for i, v in ipairs(W) do wbuf[i - 1] = v end
+        local n = tonumber(ffi.cast("fl26_join_watch_t", pw)(wbuf, #W))
+        local txt = {}
+        for _, v in ipairs(W) do txt[#txt + 1] = tostring(v) end
+        log(string.format("fl26joindll: %d competition(s) watched at New Year (B565): %s", n, table.concat(txt, " ")))
       end
     end
     -- fl26reg128: a career saved before it gets its regions back from the 6-bit field on load

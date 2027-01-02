@@ -33,3 +33,6 @@ python -m PyInstaller --noconfirm --onefile --windowed --name "EZ.EDITOR.0.2.1" 
 
 ## Shared core with the sibling tool
 `core/` modules `backup`, `cpk`, `editfile`, `ftex`, `gamefiles`, `kits`, `kitreg`, `pesdb`, `rating` and `uniparam` are identical in [EZ MISC. EDITOR](https://github.com/javierchileno33/FL-PES2021-MISC.EDITOR) and [EZ EDITOR](https://github.com/javierchileno33/FL-PES2021-EZ-EDITOR). Fix them in both and check with `herramientas/check_core_sync.py` from [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO/blob/main/10-sincronia-otpe-megaeditor.md).
+
+## FL Mod Studio modules
+The Sider modules in `pes21editor/resources/sider_fl27` and `sider_pack` are those of **FL Mod Studio 0.5.0** by Matozanato and team, unmodified, under the **FL Mod Studio License** (free, never for sale; text in each folder). **Powered by FL ModStudio.**

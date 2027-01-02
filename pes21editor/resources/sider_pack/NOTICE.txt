@@ -1,6 +1,12 @@
-Modules of the FL26 / FL 2027 Mod Studio pack, bundled at Javier's request so that
-Tools > Install FL26 pack modules can copy them into SiderAddons\modules.
-They are third-party files copied unmodified from a working pack install (2026-12-10).
-No licence text ships with them (the headers name no licence), unlike fl26caps/regs2000/
-hdr255/slots465 in ../sider_fl27, which are MIT (Matozanato). Remove this folder if their
-author asks for it.
+Sider modules of FL Mod Studio 0.5.0 (https://github.com/Matozanato/FootballLife-new-leagues,
+tag modstudio-0.5.0), Copyright (c) 2026 Matozanato and the FL Mod Studio team.
+Powered by FL ModStudio.
+
+Bundled so that Tools > Sider modules can copy them into SiderAddons\modules. The .lua files are
+unmodified; the .dll files and the two bundles (fl26guards.lua, fl26lateguards.lua) were built from that
+tag with its own tools/lbpack.py and zig 0.16.0. The FL 2027 variant of each module is used, under the
+module's plain name. Not included: the regen face pack, fl26contrank, fl26cwc, fl26cwctitle and fl26cine
+(they only serve worlds made with FL Mod Studio, which installs them itself).
+
+Licence: LICENSE-FL-Mod-Studio.txt (free; never sold; keep this notice and the "Powered by FL ModStudio"
+mark). Versions up to 0.3.0 are MIT.

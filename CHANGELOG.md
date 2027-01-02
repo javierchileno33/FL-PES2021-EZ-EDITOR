@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.19
+Compatibility with [FL Mod Studio 0.5.0](https://github.com/Matozanato/FootballLife-new-leagues) (Matozanato and team).
+- **Sider modules updated from 0.4.1 to 0.5.0.** Among others: no more crash when opening *Players* in Master League with empty squads, cups registered twice in old careers, and faster loading. The list of changes to the game's memory that decides whether a career loads is the same as in 0.4.1.
+- **"Install / update FL26 pack modules" now really updates.** Modules an older EZ EDITOR installed are replaced (backup first, your cup settings in `fl26chain.lua` are kept); files of any other version, such as FL Mod Studio's own, are left alone and named in the message.
+- **The load order in sider.ini is corrected.** Each module checks what the ones before it left, so one out of place switched itself off. The two modules that exist under two names (`fl26regs2000` / `fl26regs600`, `fl26slots465` / `fl26slots250`) are never loaded together. Only fl26 lines are touched.
+- **New: Tools > Sider modules > Promotion and relegation of new leagues (fl26world.txt)...** writes your leagues into the file the modules read, so clubs go up and down between linked divisions. Before, that file had to be written by hand.
+- **fl26world.txt follows your changes.** If the file exists, leagues you create, link, unlink or delete are updated in it on every save, and so is the cup of two divisions. Before, a new league missing from it was never registered in the season. Lines of other leagues are not touched.
+- **Fixed: the setting that keeps a second division out of the Libertadores** could end up inside the league's name in `fl26world.txt`, where it did nothing.
+- **New leagues and cups get a competition number the game can use.** From the 16th new league on, and for every new cup, the editor took "the highest number + 1". In Football Life that is a phase of another competition (the engine packs phase and competition in one number), so the new one had no calendar of its own. Now they come from the ranges FL Mod Studio uses, and never repeat one.
+- **Linking a division to another one clears its old link**, so a league no longer stays as the upper or lower division of two others.
+- Modules: FL Mod Studio License (free, never for sale), included next to them. Powered by FL ModStudio.
+- Needs a **new Master League** and restarting the game. Not yet verified in game.
+
 ## 0.1.18
 - **After a Football Life update, the new players are no longer hidden.** Sider loads one whole `Player.bin`, so a copy made before the update covered the new one (27.1.2: 608 new players and 4,228 updated ones). The editor now notices when it opens, merges both lists keeping every player you created or edited, says so, and writes it on the next save.
 - **Squads are the ones in your save.** Squads were read from `PlayerAssignment.bin`, which stays behind when transfers come from the game, from Fldailyedit or from an update, and saving a club could undo those transfers. Now the squad, shirt numbers and line-up come from EDIT00000000, and they keep their order when another club changes.

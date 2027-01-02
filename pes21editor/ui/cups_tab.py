@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import BACKUP_DIR
-from ..core import chaincups, ftex, team_io
+from ..core import chaincups, ftex, team_io, worldconf
 from ..core.chaincups import fit_size
 from ..core.pesdb import CompetitionRecord
 from ..core.session import EditorSession
@@ -569,6 +569,7 @@ class CompetitionPanel(QWidget):
         try:
             bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
             chaincups.set_cup(sdir, cup_reg, upper_reg, lower_reg, size, backup_root=bdir)
+            worldconf.set_cup(sdir, cup_reg, lower_reg, size, backup_root=bdir)
             QMessageBox.information(
                 self, "Add league",
                 f"fl26chain.lua updated: cup {cup_reg} <- leagues {upper_reg} + {lower_reg}, up to {size} clubs.\n"

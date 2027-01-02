@@ -1,4 +1,4 @@
---[[ 	 			  		 	 					 	 		   		 	  
+--[[
 fl26swiss -- loader for fl26swiss.dll: gives a 36-club league phase the modern UEFA draw
 (Champions League and Europa League since 2024), which the engine cannot express in data.
 
@@ -71,11 +71,14 @@ local UECL = { 4071, 4145, 320, 4124, 403, 242, 5845, 174, 5196, 270, 5202, 2067
 local ACCESS = nil
 
 local dll_log, dll_stats, dll_ko_tick, logbuf, statbuf, regbuf
-local ticks = 0
+local ticks, cq_frames = 0, 0
+local cq_drain = false
+local cq_participants, cq_buf
+local cq_page = 0
 
 local function drain(reason)
   if not dll_log then return end
-  for _ = 1, 32 do                       -- the club-list watch can write more than one buffer
+  for _ = 1, 256 do                      -- the club-list watch (or a Fast Forward) can write many buffers
     local n = tonumber(dll_log(logbuf, 4096))
     if n <= 0 then break end
     for line in ffi.string(logbuf, n):gmatch("[^\n]+") do log(line) end
@@ -91,14 +94,35 @@ end
 
 function m.make_key(ctx, filename)
   ticks = ticks + 1
-  -- the knockout bracket check (fl26_swiss_ko_tick) returns at once outside spring
   if dll_ko_tick and ticks % 64 == 0 then dll_ko_tick() end
   if ticks % 32 == 0 then drain(nil) end
   return nil
 end
 
+function m.display_frame(ctx)
+  cq_frames = cq_frames + 1
+  if cq_frames % 120 == 0 then drain(nil) end
+end
+
+function m.overlay_on(ctx)
+  local title = "CONCACAF Champions Cup"
+  if not cq_participants then return title .. "\nF8: qualification diagnostics" end
+  local n = tonumber(cq_participants(cq_page, cq_buf, 2048))
+  if n <= 0 then return title .. "\nNo confirmed field for this edition.\nF8: qualification diagnostics" end
+  local headings = { "5 direct Round-of-16 entrants", "Round One entrants 1-11", "Round One entrants 12-22" }
+  return title .. " | " .. headings[cq_page + 1] .. "\n" ..
+    ffi.string(cq_buf, n) .. "Left/Right: change list | F8: qualification diagnostics"
+end
+
 function m.key_down(ctx, vkey)
-  if vkey == 0x77 then drain("F8 report") end      -- F8
+  if cq_participants and (vkey == 0x25 or vkey == 0x27) then
+    cq_page = (cq_page + (vkey == 0x25 and 2 or 1)) % 3
+    return
+  end
+  if vkey ~= 0x77 then return end
+  -- Retry through the existing loader tick, then drain its result.
+  if cq_drain and dll_ko_tick then dll_ko_tick() end
+  drain("F8 report")
 end
 
 -- First-season list (optional): modules\fl26swiss-first.txt. While no final table has been kept
@@ -134,7 +158,16 @@ end
 -- A single-match league cup (0.2.0) adds like=<shipped cup> (its knockout is a copy of that
 -- domestic cup, dated by it: fl26_swiss_ccup_like, called before fl26_swiss_ccup) and
 -- draw=byes|random|seeded|off (its cup draw, fl26_swiss_cupdraw; byes when not given).
+-- A league play-off (0.2.5, the Liga FUTVE) is a group cup that fills its groups the day after a
+-- phase ends and dates them itself: gdays=<d>,<d>,... gives the group matchdays (the groups are
+-- then dealt in the order of entry=, not drawn), adv=1 sends only the winner of each group to the
+-- knockout, and kolike=<shipped regulation> is the shipped cup whose calendar dates the knockout
+-- (the Belgium Super Cup for a one-match final), and src=<ko1>,<ko2> makes a knockout the final of
+-- two cups, its field their two champions (or none when it is the same club: the title is theirs).
+-- They go to fl26_swiss_ccup_gdays / _adv / _kolike / _src,
+-- called after fl26_swiss_ccup.
 local confed = {}               -- read_world: the confed line, { flag, code } pairs
+local cwc32 = nil               -- read_world: the cwc32 line, { ko, every, first, ic, iccid } (fl26_swiss_cwc)
 local seasonsum = {}            -- read_world: the seasonsum lines, { total, half, half } (fl26_swiss_seasonsum)
 local gsplits = {}              -- read_world: the gsplit lines, { total, regular, top group, bottom group } (fl26_swiss_gsplits)
 local CUPDRAW = { all = 1 }     -- read_world: the cupdraw lines, a mode per cup and one for all (0 off, 1 seeded, 2 random, 3 byes)
@@ -150,11 +183,55 @@ local function read_world(ctx)
   local f = io.open(path, "r")
   if not f then return nil end
   local leagues, splits, uefa, ccups, dlike, qrounds, lpres = {}, {}, {}, {}, {}, {}, {}
+  local cq, caribbean, central_probe, leagues_probe
   confed = {}
+  cwc32 = nil
   seasonsum = {}
   gsplits = {}
   CUPDRAW = { all = 1 }
   for line in f:lines() do
+    if line:match("^%s*leagues_probe%s") then
+      local version, data = line:match("^%s*leagues_probe%s+([12])%s+data=([%d,]+)%s*$")
+      if not data or leagues_probe then error("Leagues Cup prototype: invalid contract") end
+      leagues_probe = {tonumber(version)}
+      for value in data:gmatch("%d+") do
+        local n = tonumber(value)
+        if n >= 262143 then error("Leagues Cup prototype: contract field out of range") end
+        leagues_probe[#leagues_probe + 1] = n
+      end
+    end
+    if line:match("^%s*central_probe%s") then
+      local version, data = line:match("^%s*central_probe%s+([1234])%s+data=([%d,]+)%s*$")
+      if not data or central_probe then error("Central American Cup prototype: invalid contract") end
+      central_probe = {tonumber(version)}
+      for value in data:gmatch("%d+") do
+        local n = tonumber(value)
+        if n >= 262143 then error("Central American Cup prototype: contract field out of range") end
+        central_probe[#central_probe + 1] = n
+      end
+    end
+    if line:match("^%s*caribbean%s") then
+      local version, data = line:match("^%s*caribbean%s+([123])%s+data=([%d,]+)%s*$")
+      if not data or caribbean then error("Caribbean Cup: invalid or duplicate contract") end
+      caribbean = {}
+      for v in data:gmatch("%d+") do
+        local n = tonumber(v)
+        if n > 65535 then error("Caribbean Cup: contract field out of range") end
+        caribbean[#caribbean + 1] = n
+      end
+      if caribbean[1] ~= tonumber(version) then error("Caribbean Cup: contract versions disagree") end
+    end
+    local cv, cd = line:match("^%s*concacaf%s+(%d+)%s+data=([%d,]+)%s*$")
+    if line:match("^%s*concacaf%s") then
+      if not cv or (tonumber(cv) ~= 1 and tonumber(cv) ~= 2 and tonumber(cv) ~= 3) or cq then error("CONCACAF: invalid/duplicate runtime contract; rebuild the world") end
+      cq = {}
+      for value in cd:gmatch("%d+") do
+        local n = tonumber(value)
+        if n > 65535 then error("CONCACAF: runtime contract word exceeds uint16") end
+        cq[#cq + 1] = n
+      end
+      if #cq < 7 or cq[1] ~= tonumber(cv) then error("CONCACAF: unsupported runtime contract") end
+    end
     local lr, lrest = line:match("^%s*lpre%s+(%d+)(.*)$")
     if lr then
       local L = { tonumber(lr), tonumber(lrest:match("cup=(%d+)") or 0), tonumber(lrest:match("fill=(%d+)") or 0), {}, {} }
@@ -204,17 +281,37 @@ local function read_world(ctx)
     end
     local cid, crest = line:match("^%s*ccup%s+(%d+)(.*)$")
     if cid then
-      local c = { tonumber(cid), tonumber(crest:match("ko=(%d+)") or 0), tonumber(crest:match("groups=(%d+)") or 0), {} }
-      for er, ep in (crest:match("entry=([%d:,]+)") or ""):gmatch("(%d+):(%d+)") do
+      -- the options are read from the line without its trailing name: a competition name is free
+      -- text and could hold "days=" or "adv=" by accident
+      local body = crest:gsub("%sname=.*$", "")
+      local c = { tonumber(cid), tonumber(body:match("ko=(%d+)") or 0), tonumber(body:match("groups=(%d+)") or 0), {} }
+      for er, ep in (body:match("entry=([%d:,]+)") or ""):gmatch("(%d+):(%d+)") do
         c[4][#c[4] + 1] = { tonumber(er), tonumber(ep) }
       end
-      local fill, nat = tonumber(crest:match("fill=(%d+)") or 0), tonumber(crest:match("national=(%d+)") or 0)
-      local days, clubs = {}, {}
-      for d in (crest:match("days=([%d,]+)") or ""):gmatch("%d+") do days[#days + 1] = tonumber(d) end
-      for t in (crest:match("clubs=([%d,]+)") or ""):gmatch("%d+") do clubs[#clubs + 1] = tonumber(t) end
+      local fill, nat = tonumber(body:match("fill=(%d+)") or 0), tonumber(body:match("national=(%d+)") or 0)
+      local days, clubs, gdays = {}, {}, {}
+      -- gdays=<d>,...: the league play-off's own group matchdays (0.2.5). Taken out before days=
+      -- is read: the plain pattern would find "days=" inside "gdays=" and date the knockout on
+      -- the group days.
+      for d in (body:match("%sgdays=([%d,]+)") or ""):gmatch("%d+") do gdays[#gdays + 1] = tonumber(d) end
+      local no_gdays = body:gsub("%sgdays=[%d,]+", "")
+      for d in (no_gdays:match("days=([%d,]+)") or ""):gmatch("%d+") do days[#days + 1] = tonumber(d) end
+      for t in (body:match("clubs=([%d,]+)") or ""):gmatch("%d+") do clubs[#clubs + 1] = tonumber(t) end
       if fill > 0 or nat > 0 or #days > 0 or #clubs > 0 then
         c.opts = { fill = fill, national = nat, days = days, clubs = clubs }
       end
+      -- the league play-off (0.2.5): its own group days (fl26_swiss_ccup_gdays), only the winner
+      -- of each group through (fl26_swiss_ccup_adv), and the shipped cup whose calendar dates the
+      -- knockout (fl26_swiss_ccup_kolike). Passed below, after the options.
+      if #gdays > 0 then c.gdays = gdays end
+      c.adv = tonumber(body:match("%sadv=(%d+)") or "")
+      c.kolike = tonumber(body:match("%skolike=(%d+)") or "")
+      -- src=<ko1>,<ko2>: a final of two cups (0.2.5): its field is the two champions, or none when
+      -- they are the same club (the title is theirs and the match is not played)
+      local sa, sb = body:match("%ssrc=(%d+),(%d+)")
+      -- cid=<competition>: a final of two cups names its competition (its title is the league's)
+      c.fcid = tonumber(body:match("%scid=(%d+)") or "")
+      c.src = sa and { tonumber(sa), tonumber(sb) } or nil
       -- alt=<entry>:<league>[:<from>],...: a national cup winner's entry, the league its place
       -- falls back to and the first position of it to try (0.2.0, fl26_swiss_ccup_alt: the
       -- position rides in the bits above the league's ten)
@@ -230,11 +327,11 @@ local function read_world(ctx)
       if c.like then c.draw = DRAWMODE[crest:match("%sdraw=(%a+)") or "byes"] or 3 end
       -- cal=1: a CONMEBOL cup on the South American February-December calendar.
       -- Strip the trailing name first so a competition name cannot accidentally match it.
-      c.cal = (crest:gsub("%sname=.*$", "")):match("%scal=1") ~= nil
+      c.cal = body:match("%scal=1") ~= nil
       -- first=<team>,...: fallback clubs for entries whose previous-season winner does not exist
       -- yet (the first season's Recopa). From season two the retained winners take precedence.
       c.first = {}
-      for t in ((crest:gsub("%sname=.*$", "")):match("%sfirst=([%d,]+)") or ""):gmatch("%d+") do
+      for t in (body:match("%sfirst=([%d,]+)") or ""):gmatch("%d+") do
         c.first[#c.first + 1] = tonumber(t)
       end
       -- comp=<n>: the League Builder's competition (6..9, 13..15) of a continental cup, for the
@@ -246,6 +343,14 @@ local function read_world(ctx)
     end
     -- confed <flag>:<code>,...: each country's confederation, so a continental champion of
     -- ours replaces a club of its own confederation in the game's Club World Cup (0.2.0)
+    -- cwc32 ko=<reg> every=<years> first=<year> ic=<reg> iccid=<cid>: Mod Studio's Club World
+    -- Cup of 32 (its knockout, its cycle) and the old one kept as the Intercontinental
+    local cwrest = line:match("^%s*cwc32%s+(.*)$")
+    if cwrest then
+      cwc32 = { tonumber(cwrest:match("ko=(%d+)") or 0), tonumber(cwrest:match("every=(%d+)") or 1),
+                tonumber(cwrest:match("first=(%d+)") or 0), tonumber(cwrest:match("ic=(%d+)") or 0),
+                tonumber(cwrest:match("iccid=(%d+)") or 0) }
+    end
     local cf = line:match("^%s*confed%s+([%d:,]+)")
     if cf then
       for f, c in cf:gmatch("(%d+):(%d+)") do confed[#confed + 1] = { tonumber(f), tonumber(c) } end
@@ -282,17 +387,19 @@ local function read_world(ctx)
       if s[2] > 0 and s[3] > 0 then splits[#splits + 1] = s end
     end
     local id, rest = line:match("^%s*league%s+(%d+)(.*)$")
-    if id then
+    if id and (rest == "" or rest:match("^%s")) then      -- a whole id: "league 12tail" is no league
       local L = { id = tonumber(id) }
       local name = rest:match("%sname=(.-)%s*$")
       if name then L.name = name; rest = rest:gsub("%sname=.*$", "") end
-      for k, v in rest:gmatch("(%a+)=(%-?%d+)") do L[k] = tonumber(v) end
-      L.cup1 = tonumber(rest:match("%scup=(%d+)") or "")   -- the country cup: the first cup= of a line
+      for k, v in rest:gmatch("(%a+)=(%S*)") do          -- whole numbers, as fl26world.read_world
+        if v:match("^%-?%d+$") then L[k] = tonumber(v) end
+      end
+      L.cup1 = tonumber((rest:match("%scup=(%S*)") or ""):match("^%d+$") or "")   -- the country cup: the first cup= of a line
       leagues[#leagues + 1] = L
     end
   end
   f:close()
-  return leagues, splits, uefa, ccups, dlike, qrounds, lpres
+  return leagues, splits, uefa, ccups, dlike, qrounds, lpres, cq, caribbean, central_probe, leagues_probe
 end
 
 -- `rcal <reg> <first> <last> <break from> <break to> <days> <also> [eu]` lines of the world file
@@ -332,6 +439,143 @@ local function world_cupdays(ctx)
       for x in rest:gmatch("%d+") do v[#v + 1] = tonumber(x) end
       if #v >= 2 then out[#out + 1] = v end
     end
+  end
+  f:close()
+  return out
+end
+
+-- `splitdays <reg> d,d,...` lines (fase 4, 31.10.: the Liga FUTVE from January to December): a
+-- split phase's own round days, in place of the Scottish August-May line. { {reg, day, ...}, ... }
+local function world_splitdays(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  local out = {}
+  if not f then return out end
+  for line in f:lines() do
+    local rest = line:match("^%s*splitdays%s+(.*)$")
+    if rest then
+      local v = {}
+      for x in rest:gmatch("%d+") do v[#v + 1] = tonumber(x) end
+      if #v >= 2 then out[#out + 1] = v end
+    end
+  end
+  f:close()
+  return out
+end
+
+-- `tmap <reg> <tournament> [noleg0]` lines of the world file: a final of ours that answers a
+-- tournament of the base game the world does not use, so its last match ends in the trophy ceremony;
+-- noleg0: a two-legged final's first leg does not. { {reg, tournament, flags} }
+-- Every final of a world (mato 03.12.2026: the Copa Sudamericana, the Recopa, the Supercopa do Brasil
+-- ... ended with none): a Build since 0.5.1 writes a line for each and `tmapall` after them. A world
+-- built before has the lines of its "ceremony" leagues at most, so its other finals are found here
+-- in its lines, as leaguebuilder.world_finals does at a Build: the knockout of each `ccup` line (not
+-- a relegation play-off: a `poff` line with no hold=), the cups of `dates` lines, `gsuper` lines,
+-- the Conference League's knockout (`uecl`: 187), the CONCACAF modules' finals (`central_probe 4`,
+-- `leagues_probe 2`); never the Club World Cup of 32's knockout or Intercontinental (`cwc32`:
+-- fl26cwctitle answers those) nor a regulation under TMAP_FIRST (the game's own). A super cup
+-- (`gsuper`, a league's scup=, a cup of two cups' winners: entry=a:0,b:0) answers 31, a cup's
+-- final 30; none of them noleg0 (the legs are in the tables, not in the world file).
+local TMAP_CUP, TMAP_SUPER, TMAP_FIRST, TMAP_UECL_KO = 30, 31, 176, 187
+local function world_tmap(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  local out = {}
+  if not f then return out, 0 end
+  local seen, all, finals, order, supers, skip = {}, false, {}, {}, {}, {}
+  local function add(reg, kind)
+    reg = tonumber(reg)
+    if reg and reg >= TMAP_FIRST and reg < 1024 and not finals[reg] then
+      finals[reg] = kind; order[#order + 1] = reg
+    end
+  end
+  for line in f:lines() do
+    local r, t, rest = line:match("^%s*tmap%s+(%d+)%s+(%d+)(.*)$")
+    if r then
+      r = tonumber(r)
+      if not seen[r] then
+        seen[r] = true
+        out[#out + 1] = { r, tonumber(t), (rest or ""):match("noleg0") and 1 or 0 }
+      end
+    elseif line:match("^%s*tmapall%s*$") then
+      all = true
+    else
+      local word, args = line:match("^%s*(%S+)%s*(.*)$")
+      args = " " .. (args or "")
+      local head = args:match("^%s*(%d+)")
+      if word == "ccup" and head then
+        local ko = tonumber(args:match("%sko=(%d+)") or head)
+        local entry = args:match("%sentry=(%S+)") or ""
+        if tonumber(args:match("%sgroups=(%d+)") or 0) == 0 and entry:match("^%d+:0,%d+:0$") then supers[ko] = true end
+        add(ko, "cup")
+      elseif word == "dates" and head then
+        add(head, "cup")
+      elseif word == "gsuper" and head then
+        supers[tonumber(head)] = true; add(head, "super")
+      elseif word == "league" and args:match("%sscup=(%d+)") then
+        supers[tonumber(args:match("%sscup=(%d+)"))] = true
+      elseif word == "poff" and head and not args:match("%shold=") then
+        skip[tonumber(head)] = true
+      elseif word == "cwc32" then
+        for _, k in ipairs({ "ko", "ic" }) do
+          local v = tonumber(args:match("%s" .. k .. "=(%d+)") or 0)
+          if v > 0 then skip[v] = true end
+        end
+      elseif word == "uecl" then
+        add(TMAP_UECL_KO, "cup")
+      elseif (word == "central_probe" or word == "leagues_probe") and head then
+        local at = (word == "central_probe" and head == "4") and 2 or (word == "leagues_probe" and head == "2") and 47 or nil
+        local i = 0
+        for x in (args:match("%sdata=([%d,]+)") or ""):gmatch("%d+") do
+          i = i + 1
+          if i == at then add(x, "cup") end
+        end
+      end
+    end
+  end
+  f:close()
+  local derived = 0
+  if not all then
+    for _, reg in ipairs(order) do
+      if not seen[reg] and not skip[reg] then
+        seen[reg] = true
+        out[#out + 1] = { reg, (supers[reg] or finals[reg] == "super") and TMAP_SUPER or TMAP_CUP, 0 }
+        derived = derived + 1
+      end
+    end
+  end
+  return out, derived
+end
+
+-- `contorder <reg> finals` lines of the world file (Mod Studio's "places_order"): the league whose
+-- continental places follow its finals, not its table; { reg, ... }
+local function world_contorder(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  local out = {}
+  if not f then return out end
+  for line in f:lines() do
+    local r = line:match("^%s*contorder%s+(%d+)%s+finals")
+    if r then out[#out + 1] = tonumber(r) end
+  end
+  f:close()
+  return out
+end
+
+-- `firstabroad <reg> 0` lines of the world file (Mod Studio's "first_season_abroad": false): the
+-- league that sends nobody abroad in its first season; { reg, ... }
+local function world_firstabroad(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  local out = {}
+  if not f then return out end
+  for line in f:lines() do
+    local r = line:match("^%s*firstabroad%s+(%d+)%s+0")
+    if r then out[#out + 1] = tonumber(r) end
   end
   f:close()
   return out
@@ -475,7 +719,66 @@ local function load_dll(path)
   return ffi.C.LoadLibraryA(path)
 end
 
+-- lab (17/11/2026): `lpname <reg> <name>` (fl26_swiss_lphase_name)
+local function world_lpname(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local out = {}
+  for line in f:lines() do
+    local r, nm = line:match("^%s*lpname%s+(%d+)%s+(.-)%s*$")
+    if r and nm ~= "" then out[#out + 1] = { tonumber(r), nm } end
+  end
+  f:close()
+  return #out > 0 and out or nil
+end
+
+-- lab (17/11/2026): `lphase <host reg> <phase reg> <text>` (fl26_swiss_lphase): text 2 a knockout item, 3 a group
+-- (pages of the league's table, L1/R1), 4 a set of leagues behind one item (named by `lpname <0x8000 + host>`)
+-- lab (21/11/2026): `sline <export> <numbers>` -> fl26swiss.dll's export int f(const uint32_t*, int), one call a line
+-- (the knockouts on one regulation: fl26_swiss_tcup, fl26_swiss_rcup, fl26_swiss_icup, fl26_swiss_reserve ...)
+local function world_slines(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  if not f then return {} end
+  local out = {}
+  for line in f:lines() do
+    local name, rest = line:match("^%s*sline%s+([%w_]+)%s*(.*)$")
+    if name then
+      local v = {}
+      for x in rest:gmatch("%d+") do v[#v + 1] = tonumber(x) end
+      out[#out + 1] = { name, v }
+    end
+  end
+  f:close()
+  return out
+end
+
+local function world_lphase(ctx)
+  local sep = string.char(92)
+  local path = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26world.txt"
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local out = {}
+  for line in f:lines() do
+    local h, r, t = line:match("^%s*lphase%s+(%d+)%s+(%d+)%s+(%d+)")
+    if h then out[#out + 1] = tonumber(h); out[#out + 1] = tonumber(r); out[#out + 1] = tonumber(t) end
+  end
+  f:close()
+  return #out > 0 and out or nil
+end
+
 function m.init(ctx)
+  local world, splits, uefa, ccups, dlike, qrounds, lpres, cq, caribbean, central_probe, leagues_probe = read_world(ctx)
+  local regional = central_probe or leagues_probe or caribbean
+  if central_probe and (#ccups > 0 or #lpres > 0 or cq or caribbean)
+      and central_probe[1] < 3 and (central_probe[1] ~= 2 or not cq) then
+    error("Central American Cup requires a standalone world or a dynamic Champions Cup feeder contract")
+  end
+  if caribbean and caribbean[1] == 1 and not cq then error("Caribbean Cup v1 requires the CONCACAF world contract") end
+  if caribbean and #ccups == 0 then error("Caribbean Cup requires a continental registry entry") end
   if ffi == nil then log("fl26swiss: global ffi is nil -- set luajit.ext.enabled = 1"); return end
   ffi.cdef([[
     void*    LoadLibraryA(const char*);
@@ -492,18 +795,23 @@ function m.init(ctx)
     typedef int  (*fl26_swiss_access_t)(const uint16_t*, int);
     typedef int  (*fl26_swiss_first_t)(const uint32_t*, int);
     typedef void (*fl26_swiss_wm_report_t)(uint32_t*);
+    typedef int  (*fl26_swiss_concacaf_version_t)(void);
   ]])
 
   local sep = string.char(92)
   local dllpath = ctx.sider_dir:gsub("[/" .. sep .. "]+$", "") .. sep .. "modules" .. sep .. "fl26swiss.dll"
   local h = load_dll(dllpath)
   if h == nil then
+    if cq or regional then error("CONCACAF: could not load the matching fl26swiss.dll") end
     log(string.format("fl26swiss: LoadLibraryA failed (err %d): %s", tonumber(ffi.C.GetLastError()), dllpath)); return
   end
   local pi = ffi.C.GetProcAddress(h, "fl26_swiss_install")
   local pl = ffi.C.GetProcAddress(h, "fl26_swiss_log")
   local ps = ffi.C.GetProcAddress(h, "fl26_swiss_stats")
-  if pi == nil or pl == nil or ps == nil then log("fl26swiss: GetProcAddress failed"); return end
+  if pi == nil or pl == nil or ps == nil then
+    if cq or regional then error("CONCACAF: missing fl26swiss.dll installation exports") end
+    log("fl26swiss: GetProcAddress failed"); return
+  end
   local install = ffi.cast("fl26_swiss_install_t", pi)
   dll_log   = ffi.cast("fl26_swiss_log_t", pl)
   dll_stats = ffi.cast("fl26_swiss_stats_t", ps)
@@ -513,7 +821,28 @@ function m.init(ctx)
   for i, r in ipairs(REGS) do regbuf[i - 1] = r end
 
   local base = ffi.cast("uint64_t", ffi.C.GetModuleHandleA(nil))
+  -- Fail before installing hooks when this world's contract cannot be executed.
+  local cqload = nil
+  if cq then
+    local version = ffi.C.GetProcAddress(h, "fl26_swiss_concacaf_version")
+    cqload = ffi.C.GetProcAddress(h, "fl26_swiss_concacaf")
+    if version == nil or cqload == nil or ffi.C.GetProcAddress(h, "fl26_swiss_seasonsum") == nil
+      or ffi.C.GetProcAddress(h, "fl26_swiss_ccup_zone") == nil or ffi.C.GetProcAddress(h, "fl26_swiss_gsplits") == nil
+      or tonumber(ffi.cast("fl26_swiss_concacaf_version_t", version)()) ~= 1 then
+      error("CONCACAF: incompatible fl26swiss.dll; contract v1 required. Do not load this career.")
+    end
+  end
+  if (cq and cq[1] == 2 and ffi.C.GetProcAddress(h, "fl26_swiss_concacaf_access_abi") == nil)
+    or (cq and cq[1] == 3 and ffi.C.GetProcAddress(h, "fl26_swiss_regional_places_abi") == nil)
+    or (caribbean and caribbean[1] == 3 and ffi.C.GetProcAddress(h, "fl26_swiss_regional_places_abi") == nil)
+    or (central_probe and central_probe[1] == 4 and ffi.C.GetProcAddress(h, "fl26_swiss_regional_places_abi") == nil)
+    or (caribbean and caribbean[1] == 2 and ffi.C.GetProcAddress(h, "fl26_swiss_caribbean_access_abi") == nil)
+    or (central_probe and central_probe[1] == 3 and ffi.C.GetProcAddress(h, "fl26_swiss_central_access_abi") == nil)
+    or (leagues_probe and leagues_probe[1] == 2 and ffi.C.GetProcAddress(h, "fl26_swiss_leagues_ids_abi") == nil) then
+    error("CONCACAF: explicit-access world requires matching native modules")
+  end
   local status = tonumber(install(base, regbuf, #REGS))
+  if (cq or regional) and status ~= 0 then error("CONCACAF: required native installation failed (" .. status .. "); do not load a career") end
   if status == 0 then
     local pu = ffi.C.GetProcAddress(h, "fl26_swiss_uecl")
     if pu ~= nil then
@@ -522,7 +851,6 @@ function m.init(ctx)
       ffi.cast("fl26_swiss_uecl_t", pu)(ubuf, #UECL)
     end
     -- the leagues whose calendar follows their own size: the world file's, when there is one
-    local world, splits, uefa, ccups, dlike, qrounds, lpres = read_world(ctx)
     if world then
       if #qrounds > 0 then
         local pq = ffi.C.GetProcAddress(h, "fl26_swiss_qrounds")
@@ -557,6 +885,60 @@ function m.init(ctx)
             for i, t in ipairs(nc) do nbuf[i - 1] = t end
             ffi.cast("fl26_swiss_access_t", pn)(nbuf, #nc)
             log(string.format("fl26swiss: world file -- %d Apertura/Clausura season(s), no points carried", #nc))
+          end
+        end
+        local co = world_contorder(ctx)
+        if #co > 0 then
+          local pc = ffi.C.GetProcAddress(h, "fl26_swiss_contorder")
+          if pc == nil then
+            log("fl26swiss: this fl26swiss.dll has no fl26_swiss_contorder -- the continental places follow the table")
+          else
+            local cbuf = ffi.new("uint16_t[?]", #co)
+            for i, r in ipairs(co) do cbuf[i - 1] = r end
+            ffi.cast("fl26_swiss_access_t", pc)(cbuf, #co)
+          end
+        end
+        local fa = world_firstabroad(ctx)
+        if #fa > 0 then
+          local pf = ffi.C.GetProcAddress(h, "fl26_swiss_firstabroad")
+          if pf == nil then
+            log("fl26swiss: this fl26swiss.dll has no fl26_swiss_firstabroad -- the first season goes by squad strength")
+          else
+            local fbuf = ffi.new("uint16_t[?]", #fa)
+            for i, r in ipairs(fa) do fbuf[i - 1] = r end
+            ffi.cast("fl26_swiss_access_t", pf)(fbuf, #fa)
+          end
+        end
+        local tm, derived = world_tmap(ctx)
+        if derived > 0 then
+          log(string.format("fl26swiss: world file -- built before every final had its tmap line: %d final(s) found in its lines", derived))
+        end
+        if #tm > 0 then
+          local pt = ffi.C.GetProcAddress(h, "fl26_swiss_tmap")
+          if pt == nil then
+            log("fl26swiss: this fl26swiss.dll has no fl26_swiss_tmap -- our finals end with no trophy ceremony")
+          else
+            local tbuf = ffi.new("uint16_t[?]", 3 * #tm)
+            for i, v in ipairs(tm) do tbuf[3 * i - 3], tbuf[3 * i - 2], tbuf[3 * i - 1] = v[1], v[2], v[3] end
+            local k = tonumber(ffi.cast("fl26_swiss_access_t", pt)(tbuf, #tm))
+            log(string.format("fl26swiss: world file -- %d final(s) with a trophy ceremony, %d taken", #tm, k))
+          end
+        end
+        local sd = world_splitdays(ctx)
+        if #sd > 0 then
+          local pd = ffi.C.GetProcAddress(h, "fl26_swiss_splitdays")
+          if pd == nil then
+            log("fl26swiss: this fl26swiss.dll has no fl26_swiss_splitdays -- the split phases keep the August-May line")
+          else
+            local flat = {}
+            for _, v in ipairs(sd) do
+              flat[#flat + 1] = v[1]; flat[#flat + 1] = #v - 1
+              for j = 2, #v do flat[#flat + 1] = v[j] end
+            end
+            local dbuf = ffi.new("uint16_t[?]", #flat)
+            for i, x in ipairs(flat) do dbuf[i - 1] = x end
+            ffi.cast("fl26_swiss_access_t", pd)(dbuf, #flat)
+            log(string.format("fl26swiss: world file -- %d split phase(s) with their own days", #sd))
           end
         end
       end
@@ -685,8 +1067,9 @@ function m.init(ctx)
             log(string.format("fl26swiss: world file -- %d single-match league cup(s), %d taken", nlike, m))
           end
         end
-        local pc = ffi.C.GetProcAddress(h, "fl26_swiss_ccup")
+        local pc = ffi.C.GetProcAddress(h, caribbean and "fl26_swiss_ccup_caribbean" or "fl26_swiss_ccup")
         if pc == nil then
+          if caribbean then error("Caribbean Cup requires the matching native registry") end
           log("fl26swiss: this fl26swiss.dll runs no continental cups (fl26_swiss_ccup); the world file's are not played")
         else
           local len = 0
@@ -696,7 +1079,17 @@ function m.init(ctx)
             cbuf[p], cbuf[p + 1], cbuf[p + 2], cbuf[p + 3] = c[1], c[2], c[3], #c[4]; p = p + 4
             for _, e in ipairs(c[4]) do cbuf[p], cbuf[p + 1] = e[1], e[2]; p = p + 2 end
           end
-          local k = tonumber(ffi.cast("fl26_swiss_access_t", pc)(cbuf, #ccups))
+          local k
+          if caribbean then
+            local buf = ffi.new("uint16_t[?]", #caribbean)
+            for i, v in ipairs(caribbean) do buf[i - 1] = v end
+            local register = ffi.cast("int (*)(const uint16_t*, int, int, const uint16_t*, int)", pc)
+            k = tonumber(register(cbuf, len, #ccups, buf, #caribbean))
+            if k < 0 then error("Caribbean Cup: native registry rejected the contract") end
+            log("fl26swiss: Caribbean Cup contract v1 loaded")
+          else
+            k = tonumber(ffi.cast("fl26_swiss_access_t", pc)(cbuf, #ccups))
+          end
           log(string.format("fl26swiss: world file -- %d continental cup(s), %d accepted", #ccups, k))
           -- each continental cup's competition, for the standings' zone strip
           local zone = {}
@@ -733,6 +1126,91 @@ function m.init(ctx)
               end
               local m = tonumber(ffi.cast("fl26_swiss_first_t", po)(obuf, nopt))
               log(string.format("fl26swiss: world file -- options for %d cup(s), %d matched", nopt, m))
+            end
+          end
+          -- the league play-off (0.2.5): its own group days, its advancers and the shipped cup
+          -- whose calendar dates its knockout. The three setters name their cup by the knockout id,
+          -- so they are called after fl26_swiss_ccup, like the options above.
+          local gd, gadv, gkl = {}, {}, {}
+          for _, c in ipairs(ccups) do
+            if c.gdays then gd[#gd + 1] = c end
+            if c.adv then gadv[#gadv + 1] = c end
+            if c.kolike then gkl[#gkl + 1] = c end
+          end
+          if #gd > 0 then
+            local pg = ffi.C.GetProcAddress(h, "fl26_swiss_ccup_gdays")
+            if pg == nil then
+              log("fl26swiss: this fl26swiss.dll has no league play-off group days (fl26_swiss_ccup_gdays); those cups keep the borrowed days")
+            else
+              local len = 0
+              for _, c in ipairs(gd) do len = len + 2 + #c.gdays end
+              local gbuf, q = ffi.new("uint16_t[?]", len), 0
+              for _, c in ipairs(gd) do
+                gbuf[q], gbuf[q + 1] = c[2], #c.gdays; q = q + 2
+                for _, d in ipairs(c.gdays) do gbuf[q] = d; q = q + 1 end
+              end
+              local m = tonumber(ffi.cast("fl26_swiss_access_t", pg)(gbuf, #gd))
+              log(string.format("fl26swiss: world file -- group days for %d cup(s), %d matched", #gd, m))
+            end
+          end
+          if #gadv > 0 then
+            local pa = ffi.C.GetProcAddress(h, "fl26_swiss_ccup_adv")
+            if pa == nil then
+              log("fl26swiss: this fl26swiss.dll has no league play-off advancers (fl26_swiss_ccup_adv); those cups send two a group")
+            else
+              local abuf = ffi.new("uint16_t[?]", 2 * #gadv)
+              for i, c in ipairs(gadv) do abuf[2 * i - 2], abuf[2 * i - 1] = c[2], c.adv end
+              local m = tonumber(ffi.cast("fl26_swiss_access_t", pa)(abuf, #gadv))
+              log(string.format("fl26swiss: world file -- %d cup(s) with one advancer a group, %d matched", #gadv, m))
+            end
+          end
+          if #gkl > 0 then
+            local pkl = ffi.C.GetProcAddress(h, "fl26_swiss_ccup_kolike")
+            if pkl == nil then
+              log("fl26swiss: this fl26swiss.dll has no league play-off knockout calendar (fl26_swiss_ccup_kolike); those knockouts keep the UEFA days")
+            else
+              local kbuf = ffi.new("uint16_t[?]", 2 * #gkl)
+              for i, c in ipairs(gkl) do kbuf[2 * i - 2], kbuf[2 * i - 1] = c[2], c.kolike end
+              local m = tonumber(ffi.cast("fl26_swiss_access_t", pkl)(kbuf, #gkl))
+              log(string.format("fl26swiss: world file -- %d cup(s) with their knockout's own calendar, %d matched", #gkl, m))
+            end
+          end
+          -- a final of two cups (0.2.5): the two champions, or none when it is the same club.
+          -- Passed after fl26_swiss_ccup, like the options above.
+          local gsrc = {}
+          for _, c in ipairs(ccups) do if c.src then gsrc[#gsrc + 1] = c end end
+          if #gsrc > 0 then
+            local ps = ffi.C.GetProcAddress(h, "fl26_swiss_ccup_src")
+            if ps == nil then
+              log("fl26swiss: this fl26swiss.dll has no final of two cups (fl26_swiss_ccup_src); those finals keep their entries")
+            else
+              local sbuf = ffi.new("uint16_t[?]", 3 * #gsrc)
+              for i, c in ipairs(gsrc) do
+                sbuf[3 * i - 3], sbuf[3 * i - 2], sbuf[3 * i - 1] = c[2], c.src[1], c.src[2]
+              end
+              local m = tonumber(ffi.cast("fl26_swiss_access_t", ps)(sbuf, #gsrc))
+              log(string.format("fl26swiss: world file -- %d final(s) of two cups, %d matched", #gsrc, m))
+            end
+          end
+          -- 0.2.5: the split league whose title is that final's (the Liga FUTVE): {total, competition id}
+          -- of every split league with a cid, so the DLL keeps the game's league title off the user's
+          -- honours until the final of two cups is decided (fl26_swiss_title_league)
+          if #gsrc > 0 then
+            local pt = ffi.C.GetProcAddress(h, "fl26_swiss_title_league")
+            if pt == nil then
+              log("fl26swiss: this fl26swiss.dll does not move the league title to the final of two cups (fl26_swiss_title_league)")
+            else
+              local tb, tn = ffi.new("uint16_t[?]", 2 * math.max(#world + #gsrc, 1)), 0
+              for _, c in ipairs(gsrc) do                  -- the final of two cups and its competition
+                if c.fcid then tb[2 * tn], tb[2 * tn + 1] = c[2], c.fcid; tn = tn + 1 end
+              end
+              for _, L in ipairs(world) do
+                for _, s in ipairs(splits) do
+                  if L.cid and s[1] == L.id then tb[2 * tn], tb[2 * tn + 1] = L.id, L.cid; tn = tn + 1 end
+                end
+              end
+              local m = tn > 0 and tonumber(ffi.cast("fl26_swiss_access_t", pt)(tb, tn)) or 0
+              log(string.format("fl26swiss: world file -- %d split league title(s) decided by a final, %d taken", tn, m))
             end
           end
           -- CONMEBOL cups on the South American calendar, after their normal options
@@ -800,8 +1278,46 @@ function m.init(ctx)
       if #ccups == 0 then
         load_lpres()
       end
+      if central_probe then
+        local register = ffi.C.GetProcAddress(h, "fl26_swiss_central_probe")
+        if register == nil then error("Central American Cup prototype requires the matching runtime") end
+        local buf = ffi.new("uint32_t[?]", #central_probe)
+        for i, value in ipairs(central_probe) do buf[i - 1] = value end
+        if ffi.cast("fl26_swiss_first_t", register)(buf, #central_probe) ~= 1 then
+          error("Central American Cup prototype: native registry rejected the contract")
+        end
+        log("fl26swiss: Central American Cup prototype contract loaded")
+      end
+      if leagues_probe then
+        local register = ffi.C.GetProcAddress(h, "fl26_swiss_leagues_probe")
+        if register == nil then error("Leagues Cup prototype requires the matching runtime") end
+        local buf = ffi.new("uint32_t[?]", #leagues_probe)
+        for i, value in ipairs(leagues_probe) do buf[i - 1] = value end
+        if ffi.cast("fl26_swiss_first_t", register)(buf, #leagues_probe) ~= 1 then
+          error("Leagues Cup prototype: native registry rejected the contract")
+        end
+      end
+      if cq then
+        local buf = ffi.new("uint16_t[?]", #cq)
+        for i, v in ipairs(cq) do buf[i - 1] = v end
+        local accepted = tonumber(ffi.cast("fl26_swiss_access_t", cqload)(buf, #cq))
+        if accepted ~= 1 then error("CONCACAF: DLL rejected contract (" .. accepted .. "); do not load a career") end
+        log("fl26swiss: CONCACAF contract v" .. cq[1] .. " loaded: 22 preliminary entrants + 5 direct")
+      end
       -- each country's confederation: the Club World Cup (with continental cups of ours) and the
       -- board objective of a club of ours outside UEFA (GitHub #43, any world)
+      if cwc32 then
+        local pw = ffi.C.GetProcAddress(h, "fl26_swiss_cwc")
+        if pw == nil then
+          log("fl26swiss: this fl26swiss.dll has no fl26_swiss_cwc; the Club World Cup of 32 and the Intercontinental stay off -- install Mod Studio's modules")
+        else
+          local wbuf = ffi.new("uint16_t[5]")
+          for i = 1, 5 do wbuf[i - 1] = cwc32[i] end
+          ffi.cast("fl26_swiss_access_t", pw)(wbuf, 5)
+          log(string.format("fl26swiss: world file -- Club World Cup of 32 (knockout %d, every %d from %d), Intercontinental reg %d",
+                            cwc32[1], cwc32[2], cwc32[3], cwc32[4]))
+        end
+      end
       if #confed > 0 then
         local pc = ffi.C.GetProcAddress(h, "fl26_swiss_confed")
         if pc == nil then
@@ -992,7 +1508,7 @@ function m.init(ctx)
         local c = r ~= nil and (seasons[r] ~= nil and seasons[r] == 1 or seasons[r] == nil and CAL_REGIONS[r] == true)
         -- B234: an August-May top division of ours, its added super cup (a cup= of its own or not)
         if not c and (L.above == nil or L.above == 0) and L.scup and L.scup > 175 and not ascseen[L.scup] then
-          ascups[#ascups + 1] = { L.scup, L.id, L.cup1 or 0 }
+          ascups[#ascups + 1] = { L.scup, L.id, L.scupcup or L.cup1 or 0 }   -- scupcup=: the cup whose winner plays it (30.10., FUTVE)
           ascseen[L.scup] = true
         end
         if c then
@@ -1000,9 +1516,10 @@ function m.init(ctx)
           -- a top division's line only: a division under a league (above=) carries the
           -- region's super cup as scup= for fl26chain (GitHub #29), and taken here it made the
           -- champion of a new J2 under the J.League play the Japanese super cup
-          if (L.above == nil or L.above == 0) and L.scup and L.scup > 0 and L.cup1 and L.cup1 > 0
+          local scc = L.scupcup or L.cup1   -- scupcup=: the cup whose winner plays it (FUTVE, fase 4)
+          if (L.above == nil or L.above == 0) and L.scup and L.scup > 0 and scc and scc > 0
               and not scseen[L.scup] then
-            scups[#scups + 1] = { L.scup, L.id, L.cup1 }
+            scups[#scups + 1] = { L.scup, L.id, scc }
             scseen[L.scup] = true
           end
         end
@@ -1069,6 +1586,40 @@ function m.init(ctx)
         ffi.cast("fl26_swiss_access_t", pj)(jbuf, #july)
       elseif #july > 0 then
         log("fl26swiss: this fl26swiss.dll has no fl26_swiss_july -- July leagues start in August")
+      end
+      do   -- the zones of a competition, paged with L1/R1 on its table (lab, 17/11/2026; 0.4.0 port 20/11/2026)
+        local lp = world_lphase(ctx)
+        if lp then
+          local pl = ffi.C.GetProcAddress(h, "fl26_swiss_lphase")
+          if pl == nil then
+            log("fl26swiss: this fl26swiss.dll has no league phases in the menu (fl26_swiss_lphase); the lphase lines are not used")
+          else
+            local b = ffi.new("uint32_t[?]", #lp)
+            for i, x in ipairs(lp) do b[i - 1] = x end
+            local k = tonumber(ffi.cast("int(*)(const uint32_t*, int)", pl)(b, #lp))
+            log(string.format("fl26swiss: world file -- %d league phase(s) shown in their league's menu", k))
+            local names = world_lpname(ctx)
+            local pn = ffi.C.GetProcAddress(h, "fl26_swiss_lphase_name")
+            if names and pn ~= nil then
+              local fn = ffi.cast("int(*)(uint32_t, const char*)", pn)
+              local c = 0
+              for _, e in ipairs(names) do c = tonumber(fn(e[1], e[2])) end
+              log(string.format("fl26swiss: world file -- %d phase item name(s)", c))
+            elseif names then
+              log("fl26swiss: this fl26swiss.dll has no fl26_swiss_lphase_name; the lpname lines are not used")
+            end
+          end
+        end
+      end
+      for _, x in ipairs(world_slines(ctx)) do   -- lab 21/11/2026
+        local fn = ffi.C.GetProcAddress(h, x[1])
+        if fn == nil then log("fl26swiss: sline -- this DLL has no " .. x[1] .. "; the line is not used")
+        else
+          local b = ffi.new("uint32_t[?]", math.max(#x[2], 1))
+          for i, y in ipairs(x[2]) do b[i - 1] = y end
+          local k = tonumber(ffi.cast("int(*)(const uint32_t*, int)", fn)(b, #x[2]))
+          log(string.format("fl26swiss: sline %s (%d values) -> %d", x[1], #x[2], k))
+        end
       end
       -- `rcal`: the real calendar of a league of ours (fl26_swiss_rcal, 0.2.0); without the
       -- export (an older DLL) the leagues keep the calendar above
@@ -1169,6 +1720,19 @@ function m.init(ctx)
         .. "; 8 opponents each over 16 matchdays (F8 = report)")
     ctx.register("livecpk_make_key", m.make_key)
     ctx.register("key_down", m.key_down)
+    if cq or central_probe or leagues_probe then
+      cq_drain = true
+      -- Fast Forward can go months without enough file opens to drain the DLL.
+      ctx.register("display_frame", m.display_frame)
+    end
+    if cq then
+      local view = ffi.C.GetProcAddress(h, "fl26_swiss_concacaf_participants")
+      if view ~= nil then
+        cq_participants = ffi.cast("int (*)(int, char*, int)", view)
+        cq_buf = ffi.new("char[2048]")
+      end
+      ctx.register("overlay_on", m.overlay_on)
+    end
     drain(nil)
   else
     local msg = ({ [2] = "signature mismatch at 0x1413f3e00 -- wrong game build",
@@ -1183,6 +1747,3 @@ function m.init(ctx)
 end
 
 return m
-
--- FL Mod Studio by Matozanato -- https://github.com/Matozanato/FootballLife-new-leagues (MIT license: keep this credit)
-  			  	  						  				    	 		  

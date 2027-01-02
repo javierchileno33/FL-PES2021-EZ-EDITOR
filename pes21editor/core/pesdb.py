@@ -82,6 +82,14 @@ SKILL_BITS = (
 NATIVE_SELECTABLE_REG_IDS: tuple[int, ...] = (
     11, 60, 61, 62, 93, 94, 96, 98, 138, 139, 140, 143, 144, 145, 146,
 )
+# A regulation id is `stage << 10 | base id` (base 1..1023): "highest id + 1" is a stage of another
+# competition, not a new one.  Ids past the native ones, as FL Mod Studio 0.5.0 hands them out
+# (Matozanato, tools/fl26world.py): leagues need an id that the calendar of fl26caps.lua dates
+# (197..254, 320..499, 920..1022); 394/395 sit on two headings of the team list.  Cups keep off those.
+EXTRA_LEAGUE_REG_IDS: tuple[int, ...] = (
+    *range(254, 196, -1), *(r for r in range(320, 500) if r not in (394, 395)), *range(920, 1023),
+)
+CUP_REG_IDS: tuple[int, ...] = (*range(256, 320), *range(500, 920))
 
 # Competition.bin byte +3 (`area = r[3] >> 3`): controls the country flag displayed next to a league in-game.
 COMP_AREAS: tuple[tuple[int, str], ...] = (
@@ -668,6 +676,9 @@ class PesDatabase:
         self.competitions: dict[int, CompetitionRecord] = {}
         self._comp_order: list[int] = []
         self.world_conf0: set[int] = set()
+        # leagues created / linked / unlinked and regulations deleted this session (core/worldconf.py)
+        self.world_touched: set[int] = set()
+        self.world_gone: set[int] = set()
         self._reg_records: list[bytearray] = []
         # Manual Select Team flag per league {comp_id: country id, 0xFFFF = none} (core/leagueflags.py)
         self.league_flags: dict[int, int] = {}
@@ -1605,6 +1616,14 @@ class PesDatabase:
                 return cand
         return max(self.competitions.keys(), default=150) + 1
 
+    def next_free_reg_id(self, candidates) -> int:
+        """First regulation id of `candidates` whose base id (low 10 bits) no regulation uses."""
+        used = {struct.unpack_from("<H", r, 2)[0] & 0x3FF for r in self._reg_records}
+        for cand in candidates:
+            if cand not in used:
+                return cand
+        raise ValueError("No free regulation id left for another competition.")
+
     def create_new_league(
         self,
         name: str,
@@ -1679,10 +1698,7 @@ class PesDatabase:
             tpl_reg = next((r for r in self._reg_records if r[9] == 4), None)
 
         reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
-        used_reg_ids = {struct.unpack_from("<H", r, 2)[0] for r in self._reg_records}
-        new_reg_id = next((cand for cand in NATIVE_SELECTABLE_REG_IDS if cand not in used_reg_ids), None)
-        if new_reg_id is None:
-            new_reg_id = (max(used_reg_ids, default=200) + 1) & 0xFFFF
+        new_reg_id = self.next_free_reg_id(NATIVE_SELECTABLE_REG_IDS + EXTRA_LEAGUE_REG_IDS)
         struct.pack_into("<H", reg_buf, 0, 0)  # never inherit template's lower_reg_id
         struct.pack_into("<H", reg_buf, 2, new_reg_id)
         struct.pack_into("<H", reg_buf, 4, 0)  # never inherit template's upper_reg_id
@@ -1694,6 +1710,8 @@ class PesDatabase:
             _write_cstr(reg_buf, 0x14 + slot * 115, 115, nm)
         self._reg_records.append(reg_buf)
         self.dirty_tables.add("CompetitionRegulation")
+        self.world_touched.add(new_cid)
+        self.world_gone.discard(new_reg_id)
 
         # Register teams in CompetitionEntry.bin
         if team_ids:
@@ -1806,6 +1824,19 @@ class PesDatabase:
             return False
         up_reg_id = struct.unpack_from("<H", r_up, 2)[0]
         lo_reg_id = struct.unpack_from("<H", r_lo, 2)[0]
+        # A league has one division above and one below: undo what either of them was linked to before
+        for other in self._reg_records:
+            if other[9] != 4:
+                continue
+            stale = False
+            if other is not r_up and struct.unpack_from("<H", other, 0)[0] == lo_reg_id:
+                struct.pack_into("<H", other, 0, 0)
+                stale = True
+            if other is not r_lo and struct.unpack_from("<H", other, 4)[0] == up_reg_id:
+                struct.pack_into("<H", other, 4, 0)
+                stale = True
+            if stale:
+                self.world_touched.add(other[8])
         struct.pack_into("<H", r_up, 0, lo_reg_id)
         struct.pack_into("<H", r_lo, 4, up_reg_id)
         self.dirty_tables.add("CompetitionRegulation")
@@ -1834,6 +1865,7 @@ class PesDatabase:
             self.dirty_tables.add("Competition")
         if c_lo is not None:
             self.world_conf0.add(lower_cid)  # fl26world.txt line gets conf=0 on save (core/worldconf.py)
+        self.world_touched |= {upper_cid, lower_cid}
         return True
 
     def unlink_promotion_relegation(self, comp_id: int) -> bool:
@@ -1842,6 +1874,7 @@ class PesDatabase:
         if r is None:
             return False
         my_reg = struct.unpack_from("<H", r, 2)[0]
+        self.world_touched |= {c for c in (comp_id, *self.get_promotion_relegation(comp_id)) if c is not None}
         struct.pack_into("<H", r, 0, 0)
         struct.pack_into("<H", r, 4, 0)
         for other in self._reg_records:
@@ -1925,9 +1958,8 @@ class PesDatabase:
             tpl_reg = next((r for r in self._reg_records if r[9] == 3), None)
 
         reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
-        max_reg_id = max((struct.unpack_from("<H", r, 2)[0] for r in self._reg_records), default=200)
         struct.pack_into("<H", reg_buf, 0, 0)
-        struct.pack_into("<H", reg_buf, 2, (max_reg_id + 1) & 0xFFFF)
+        struct.pack_into("<H", reg_buf, 2, self.next_free_reg_id(CUP_REG_IDS))
         struct.pack_into("<H", reg_buf, 4, 0)
         reg_buf[8] = new_cid & 0xFF
         reg_buf[9] = 3  # knockout cup
@@ -1989,6 +2021,10 @@ class PesDatabase:
         if comp_id not in self.competitions:
             return False
         self.unlink_promotion_relegation(comp_id)
+        gone = self._find_league_reg(comp_id)
+        if gone is not None:
+            self.world_gone.add(struct.unpack_from("<H", gone, 2)[0])
+        self.world_touched.discard(comp_id)
         del self.competitions[comp_id]
         self._comp_order = [cid for cid in self._comp_order if cid != comp_id]
         self._orig_comp_names.pop(comp_id, None)
