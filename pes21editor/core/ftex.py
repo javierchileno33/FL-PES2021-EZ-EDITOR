@@ -68,40 +68,65 @@ def to_image(b: bytes) -> Image.Image:
     return Image.open(io.BytesIO(_dds(w, h, fourcc, data))).convert("RGBA")
 
 
+# Header bytes 4..31 of a kit the game loads fine (version 2.03), as PES KitLab and EZ KITMAKER write them.
+_KIT_HEADER = bytes([0x85, 0xEB, 0x01, 0x40, 0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x01, 0x02, 0x11, 0x00,
+                     0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0, 0, 0])
+_CHUNK = 0x4000
+
+
+def _dxt5(img: Image.Image) -> bytes:
+    b = io.BytesIO()
+    img.save(b, "DDS", pixel_format="DXT5")  # Pillow >= 11.2
+    return b.getvalue()[128:]
+
+
+def _pack_mip(data: bytes) -> tuple[bytes, int]:
+    table, body = bytearray(), bytearray()
+    parts = [data[i:i + _CHUNK] for i in range(0, len(data), _CHUNK)]
+    for part in parts:
+        comp = zlib.compress(part, 9)
+        if len(comp) >= len(part):
+            comp = part
+        table += struct.pack("<HHI", len(comp), len(part), 8 * len(parts) + len(body))
+        body += comp
+    return bytes(table + body), len(parts)
+
+
 def from_image(img: Image.Image) -> bytes:
-    """Encode a PIL Image into a Fox Engine FTEX (format 0 = BGRA8888, zlib-chunked mip0)."""
-    rgba = img.convert("RGBA")
-    w, h = rgba.size
-    raw_bgra = rgba.tobytes("raw", "BGRA")
-    chunk_size = 0x8000  # 32 KB chunks (fits u16)
-    chunks = []
-    for pos in range(0, len(raw_bgra), chunk_size):
-        block = raw_bgra[pos:pos + chunk_size]
-        comp = zlib.compress(block, 6)
-        if len(comp) < len(block) and len(comp) <= 0xFFFF:
-            chunks.append((comp, len(block), False))
-        else:
-            chunks.append((block, len(block), True))
+    """Encode a PIL Image into an FTEX the game loads: v2.03, DXT5, full mip chain.
 
-    mip_table_off = 64
-    mip_data_off = mip_table_off + 16
-    chunk_table = bytearray()
-    chunk_body = bytearray()
-    rel_off = 8 * len(chunks)
-    for payload, real_len, stored in chunks:
-        co = rel_off | (0x80000000 if stored else 0)
-        chunk_table += struct.pack("<HHI", len(payload), real_len, co)
-        chunk_body += payload
-        rel_off += len(payload)
+    Never write kits uncompressed (format 0, one mip): the game crashes (c0000005 in msvcrt) when such a
+    kit is picked. Same layout as EZ KITMAKER's kitgen/ftexgame.py."""
+    img = img.convert("RGBA")
+    w, h = (max(4, (v + 3) // 4 * 4) for v in img.size)
+    if (w, h) != img.size:
+        img = img.resize((w, h), Image.LANCZOS)
+    levels = []
+    for _ in range(max(min(w, h).bit_length() - 2, 1)):
+        levels.append(_dxt5(img))
+        if img.size[0] > 4 and img.size[1] > 4:
+            img = img.resize((img.size[0] // 2, img.size[1] // 2), Image.BOX)
+    head = bytearray(64 + 16 * len(levels))
+    head[:4] = b"FTEX"
+    head[4:4 + len(_KIT_HEADER)] = _KIT_HEADER
+    struct.pack_into("<HHHHB", head, 8, 4, w, h, 1, len(levels))
+    body = bytearray()
+    for n, level in enumerate(levels):
+        blob, chunks = _pack_mip(level)
+        struct.pack_into("<IIIBBH", head, 64 + 16 * n, len(head) + len(body), len(level), len(blob), n, 0, chunks)
+        body += blob
+    return bytes(head + body)
 
-    mip_blob = bytes(chunk_table) + bytes(chunk_body)
-    # FTEX 64-byte header:
-    # 0: "FTEX", 4: version float 2.04, 8: fmt=0 (BGRA), 10: w, 12: h, 14: depth=1, 16: mip_count=1
-    header = bytearray(64)
-    struct.pack_into("<4sfHHHHB", header, 0, b"FTEX", 2.04, 0, w, h, 1, 1)
-    # 16-byte mip0 descriptor
-    mip_desc = struct.pack("<IIIBBH", mip_data_off, len(raw_bgra), len(mip_blob), 0, 0, len(chunks))
-    return bytes(header) + mip_desc + mip_blob
+
+def is_unsafe_kit(b: bytes) -> bool:
+    """True for a texture our older versions wrote: v2.04, uncompressed, a single mip."""
+    return (len(b) > 64 and b[:4] == b"FTEX" and struct.unpack_from("<f", b, 4)[0] > 2.035
+            and struct.unpack_from("<H", b, 8)[0] == 0 and b[16] == 1)
+
+
+def safe_kit(b: bytes) -> bytes:
+    """``b`` re-encoded with :func:`from_image` if it is one of those; any other file comes back untouched."""
+    return from_image(to_image(b)) if is_unsafe_kit(b) else b
 
 
 def load_any_image(data: bytes) -> Image.Image:

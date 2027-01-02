@@ -2,8 +2,10 @@
 
 import os
 import shutil
+import struct
 import sys
 import tempfile
+import zlib
 
 from PIL import Image
 
@@ -21,12 +23,33 @@ from pes21editor.core.session import EditorSession
 
 def test_ftex_roundtrip() -> None:
     img = Image.new("RGBA", (64, 64), (30, 144, 255, 255))
-    img.putpixel((10, 20), (255, 0, 128, 200))
     blob = ftex.from_image(img)
+    assert struct.unpack_from("<f", blob, 4)[0] < 2.035 and blob[8] == 4, "kits must be v2.03 DXT5"
+    assert blob[16] == 5, blob[16]  # 64, 32, 16, 8, 4
+    # every mip must decode to its own size
+    for n in range(blob[16]):
+        off, size, packed, idx, _, chunks = struct.unpack_from("<IIIBBH", blob, 64 + 16 * n)
+        got = b""
+        for c in range(chunks):
+            cs, ds, co = struct.unpack_from("<HHI", blob, off + 8 * c)
+            raw = blob[off + co:off + co + cs]
+            got += raw if cs == ds else zlib.decompress(raw)
+        assert idx == n and len(got) == size == max(16, (64 >> n) ** 2), (n, size)
+    assert off + packed == len(blob)
+    odd = ftex.from_image(Image.new("RGBA", (301, 150), (9, 9, 9, 255)))
+    assert ftex.to_image(odd).size == (304, 152)
+    # the uncompressed kind older versions wrote is recognised and rebuilt; the rest is left alone
+    raw = zlib.compress(Image.new("RGBA", (64, 64), (210, 45, 30, 255)).tobytes("raw", "BGRA"))
+    old = bytearray(64)
+    struct.pack_into("<4sfHHHHB", old, 0, b"FTEX", 2.04, 0, 64, 64, 1, 1)
+    old = bytes(old) + struct.pack("<IIIBBH", 80, 64 * 64 * 4, 8 + len(raw), 0, 0, 1)
+    old += struct.pack("<HHI", len(raw), 64 * 64 * 4, 8) + raw
+    assert ftex.is_unsafe_kit(old) and not ftex.is_unsafe_kit(ftex.safe_kit(old))
+    assert all(abs(a - b) <= 8 for a, b in zip(ftex.to_image(ftex.safe_kit(old)).getpixel((9, 9)), (210, 45, 30, 255)))
+    assert ftex.safe_kit(blob) is blob
     dec = ftex.to_image(blob)
     assert dec.size == (64, 64), dec.size
-    assert dec.getpixel((0, 0)) == (30, 144, 255, 255)
-    assert dec.getpixel((10, 20)) == (255, 0, 128, 200)
+    assert all(abs(a - b) <= 8 for a, b in zip(dec.getpixel((0, 0)), (30, 144, 255, 255)))
     print("[OK] FTEX round-trip")
 
 
