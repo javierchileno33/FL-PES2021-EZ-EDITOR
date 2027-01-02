@@ -33,7 +33,7 @@ import shutil
 import struct
 import zipfile
 
-from . import appearance, kitreg, team_io, uniparam
+from . import appearance, ftex, kitreg, team_io, uniparam
 from .pesdb import wesys_pack, wesys_unpack
 
 FORMAT = "fl27pack"
@@ -282,7 +282,7 @@ def import_team_from_pack(session, zf: zipfile.ZipFile, base: str, target_tid: i
     kits = 0
     for n in names:
         if n.startswith(kit_dir + "texture/") and n.endswith(".ftex"):
-            j.put(os.path.join(out_root, *TEX_DIR.split("/"), n.rsplit("/", 1)[-1]), zf.read(n))
+            j.put(os.path.join(out_root, *TEX_DIR.split("/"), n.rsplit("/", 1)[-1]), ftex.safe_kit(zf.read(n)))
             kits += 1
     blobs = {n.rsplit("/", 1)[-1][:-4]: zf.read(n) for n in names
              if n.startswith(kit_dir + "uniform/") and n.endswith(".bin")}
@@ -299,7 +299,7 @@ def import_team_from_pack(session, zf: zipfile.ZipFile, base: str, target_tid: i
         folder = os.path.join(session.sider_dir, "content", "kits", f"pack_{target_tid}")
         for n in sider_files:
             rel = n[len(kit_dir + "sider/"):]
-            j.put(os.path.join(folder, *rel.split("/")), zf.read(n))
+            j.put(os.path.join(folder, *rel.split("/")), ftex.safe_kit(zf.read(n)))
         _map_sider_kits(session, j, target_tid, folder)
 
     # faces + appearance, matched by squad position

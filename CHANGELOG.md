@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.20
+- **Kits you import no longer risk crashing the game.** *Replace with PNG* wrote the kit uncompressed, a format that can close Football Life when the kit is picked. Kits are now written compressed and with all their sizes, the same way as EZ KITMAKER.
+- **Old uncompressed kits are fixed on the way in**: importing a team pack or registering a club's kits rewrites them in the good format.
+- Not yet verified in game with this editor.
+
 ## 0.1.19
 Compatibility with [FL Mod Studio 0.5.0](https://github.com/Matozanato/FootballLife-new-leagues) (Matozanato and team).
 - **Sider modules updated from 0.4.1 to 0.5.0.** Among others: no more crash when opening *Players* in Master League with empty squads, cups registered twice in old careers, and faster loading. The list of changes to the game's memory that decides whether a career loads is the same as in 0.4.1.
