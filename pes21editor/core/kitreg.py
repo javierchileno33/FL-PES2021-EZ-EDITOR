@@ -265,7 +265,7 @@ def write_club_kits(
             tname = f"{stem}{suf}"[:15]
             dst_t = os.path.join(tex_dir, f"{tname}.ftex")
             with open(dst_t, "wb") as fh:
-                fh.write(blob)
+                fh.write(ftex.safe_kit(blob))
             written.append(dst_t)
             return tname
 
