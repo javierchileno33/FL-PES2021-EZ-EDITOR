@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.24
+- **Importing a team no longer leaves the old players' faces.** Players were written over the ones of the club, which kept their number (id), and faces and minifaces go by that number: a club made from Al Nassr had a striker with Cristiano Ronaldo's face. Imported players now come in as new players; only one with the same name is updated.
+- **The copied club is not touched any more.** *Create new team* shares the players of the club it copies, so importing over the new club also changed them in the original one and in their national teams. Now they stay there.
+- **Repair: import the same team again.** Players of the game that an older version overwrote get their own record back, in their club and their national team, and the imported club gets its own players.
+- The club ends up with exactly the players of the file. The ones that leave keep their other teams, or are left without a club.
+- Not yet verified in game.
+
 ## 0.1.23
 - **Importing a team now works on a club with no players.** The players were only written over the ones the club already had, so after releasing the whole squad *Import FULL pack* and *Import team* brought the crest and the kits but nobody to play. The missing players are now created as new ones, also when the club has fewer players than the file.
 - The message at the end says how many players were updated and how many were created.

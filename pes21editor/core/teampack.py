@@ -12,8 +12,8 @@ A pack is a zip.  ``manifest.json`` lists the clubs; each club lives in ``teams/
 * ``faces/<i>/miniface.dds``       his 128x128 DXT5 miniface ``common/render/symbol/player/<id>.dds``
                                    (path inferred from the regen pack, doc 19; same as Misc. Editor)
 
-Players are matched **by squad position**, never by id, so the pack imports into a club whose
-players have other ids (faces are copied to the target player's id).
+Players are matched **by name**, never by id: one the club already has keeps his id, the others come in
+as new players (``team_io._replace_squad``). Faces are copied to the id each one ends up with.
 
 Import journals every file it overwrites under ``BACKUP_DIR/<game>/pack-<stamp>/`` so it can be
 undone (:func:`undo_last_import`).  Database tables (Team/Player/PlayerAssignment) are edited in
@@ -302,8 +302,8 @@ def import_team_from_pack(session, zf: zipfile.ZipFile, base: str, target_tid: i
             j.put(os.path.join(folder, *rel.split("/")), ftex.safe_kit(zf.read(n)))
         _map_sider_kits(session, j, target_tid, folder)
 
-    # faces + appearance, matched by squad position
-    squad = session.db.team_squads.get(target_tid, [])
+    # faces + appearance, matched by the player's place in the pack
+    ids = rep["player_ids"]
     faces = 0
     recs: dict[int, bytes] = {}
     minis = 0
@@ -311,9 +311,9 @@ def import_team_from_pack(session, zf: zipfile.ZipFile, base: str, target_tid: i
         if not n.startswith(f"{base}/faces/") or n.endswith("/"):
             continue
         idx_s, _, rel = n[len(f"{base}/faces/"):].partition("/")
-        if not idx_s.isdigit() or int(idx_s) >= len(squad):
+        if not idx_s.isdigit() or int(idx_s) >= len(ids):
             continue
-        pid = squad[int(idx_s)].player_id
+        pid = ids[int(idx_s)]
         if rel == "appearance.bin":
             recs[pid] = zf.read(n)
             continue
