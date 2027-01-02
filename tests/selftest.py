@@ -636,6 +636,56 @@ def test_nothing_gets_damaged():
     print("[OK] Game updates, EDIT00000000 squads and damaged saves are handled")
 
 
+def test_clubs_missing_from_the_save():
+    """New clubs (2027-01-02): called "Irlanda" and with Ireland's line-up positions as their XI."""
+    import struct
+    import types
+
+    from pes21editor.core import editfile as ef
+    from pes21editor.core import gamesync, pesdb
+
+    def team(tid, name, national=False):
+        r = bytearray(1532)
+        struct.pack_into("<I", r, 8, tid)
+        r[0x170:0x170 + len(name)] = name
+        if national:
+            r[0x47] = 0x80
+            r[0x1B6:0x1BD] = b"Irlanda"
+        return pesdb.TeamRecord.from_bytes(bytes(r))
+
+    clone = team(1, b"Ireland", True)
+    clone.name = "Cobreloa"
+    clone.drop_source_identity(team(100, b"Audax"))
+    raw = clone.to_bytes()
+    assert b"Irlanda" not in raw and not raw[0x47] & 0x80 and raw[0x170:0x178] == b"Cobreloa"
+
+    data = bytearray(ef.GP_START + ef.GP_SIZE)
+    ids = list(range(1000, 1020))
+    struct.pack_into("<H", data, 0x64, 1)
+    struct.pack_into("<I", data, ef.T_START, 1)
+    struct.pack_into("<41I", data, ef.R_START, 1, *(ids + [0] * 20))
+    struct.pack_into("<I", data, ef.GP_START, 1)
+    lineup = [0, 4, 3, 12, 9, 13, 14, 18, 17, 16, 15, 1, 2, 5, 6, 7, 8, 10, 11] + list(range(19, 40))
+    data[ef.GP_START + ef.GP_LINEUP_OFF:ef.GP_START + ef.GP_LINEUP_OFF + 40] = bytes(lineup)
+    data[ef.GP_START + ef.GP_ROLE_OFF:ef.GP_START + ef.GP_ROLE_OFF + 6] = bytes([12] * 6)
+    e = ef.EditFile.__new__(ef.EditFile)
+    e.path, e.data = "", data
+    e._index()
+    own = e.ordered_squad(1)
+    squads = {1: [pesdb.AssignmentRecord(0, p, 1, 0) for p, _ in own], 71581: [pesdb.AssignmentRecord(0, 5, 71581, 0)]}
+    s = types.SimpleNamespace(db=types.SimpleNamespace(teams={1: None, 71581: None}, team_squads=squads), edit_file=e,
+                              modified_squads=set())
+    s.mark_squad_modified = s.modified_squads.add
+    assert gamesync.line_up_missing_clubs(s) == 1 and s.modified_squads == {1}
+    e.put_squad(1, [(a.player_id, a.shirt_num) for a in squads[1]])
+    assert [p for p, _ in e.ordered_squad(1)] == [p for p, _ in own]
+    assert e.gp_lineup_order[1] == list(range(40)) == [a.order for a in squads[1]] + list(range(20, 40))
+    assert e.squads[1][e.data[ef.GP_START + ef.GP_ROLE_OFF]][0] == 1012  # still the same captain
+    s.modified_squads.clear()
+    assert gamesync.line_up_missing_clubs(s) == 1 and not s.modified_squads  # nothing left to do
+    print("[OK] Clubs missing from EDIT00000000: own name and own starting XI")
+
+
 def test_overall_like_the_game() -> None:
     """Overall formula of PES 2021 (FL 2027 shows Courtois at 87) and the search of the ability shift."""
     from pes21editor.core import rating
@@ -831,6 +881,7 @@ if __name__ == "__main__":
     test_uniparam_kit_registration()
     test_edit_file_players_and_roles()
     test_nothing_gets_damaged()
+    test_clubs_missing_from_the_save()
     test_overall_like_the_game()
     test_new_competitions_and_world_file()
     test_sider_modules_installer()

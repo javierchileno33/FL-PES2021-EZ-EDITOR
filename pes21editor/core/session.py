@@ -256,6 +256,7 @@ class EditorSession:
     def check_save(self) -> None:
         """Raise, before anything is written, when the pending changes cannot be saved safely."""
         self.watch.check()
+        gamesync.line_up_missing_clubs(self)
         if self.edit_file is not None and self.edit_file_dirty:
             gamesync.staged_edit(self)
 
