@@ -126,6 +126,34 @@ def use_edit_squads(db, edit_file: EditFile) -> int:
     return changed
 
 
+def first_game_plan(session) -> int | None:
+    """Team of the first Game Plan of EDIT00000000, the one the game also uses for clubs missing from it."""
+    e = session.edit_file
+    return min(e.gp_slots, key=e.gp_slots.get) if e is not None and e.gp_slots else None
+
+
+def line_up_missing_clubs(session) -> int:
+    """Make the game field the right XI of the clubs EDIT00000000 has no room for. Returns how many there are.
+
+    The file holds 750 clubs and Football Life already uses 745. For any other club the game takes the
+    line-up of the FIRST Game Plan (Ireland), which are positions in Ireland's squad: new clubs started with
+    strikers at full back. With that first line-up stored as 0, 1, 2... they field `order` 0..10, their own
+    XI. The first team keeps its players, XI, captain and takers.
+    """
+    db, e = session.db, session.edit_file
+    if e is None or not e.gp_slots:
+        return 0
+    missing = [tid for tid in db.teams if tid not in e.gp_slots and dict.get(db.team_squads, tid)]
+    if not missing:
+        return 0
+    first = first_game_plan(session)
+    if e.gp_lineup_order[first] != list(range(40)) and first in db.teams and first not in session.modified_squads:
+        for i, a in enumerate(db.team_squads[first]):
+            a.order = i
+        session.mark_squad_modified(first)
+    return len(missing)
+
+
 # ------------------------------------------------------------------ EDIT00000000
 def staged_edit(session) -> EditFile:
     """A copy of the session's EDIT00000000 with the pending changes, repaired and checked.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.21
+- **New clubs keep their own name.** A club cloned from a national team kept that team's name in the other languages, so a whole new league was called "Irlanda" in the game. Clones now lose those names, and also the country, coach and national-team mark. New leagues start from a club of their country instead of the first team of the list (Ireland).
+- **New clubs field their own starting XI.** EDIT00000000 has no room for them, and the game then used the line-up positions of the first team in the file: strikers at full back. On every save the editor leaves that first line-up in plain order (Ireland keeps its XI, captain and takers), and new clubs are written with the best XI for their formation.
+- **"Fix starting XIs of all teams" only touches clubs that are not in EDIT00000000.** With the save loaded, changing the others mixed up line-ups that were fine.
+- Not yet verified in game.
+
 ## 0.1.20
 - **Kits you import no longer risk crashing the game.** *Replace with PNG* wrote the kit uncompressed, a format that can close Football Life when the kit is picked. Kits are now written compressed and with all their sizes, the same way as EZ KITMAKER.
 - **Old uncompressed kits are fixed on the way in**: importing a team pack or registering a club's kits rewrites them in the good format.

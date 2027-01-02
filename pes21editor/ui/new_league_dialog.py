@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import BACKUP_DIR
-from ..core import team_io
+from ..core import gamesync, team_io
 from ..core.pesdb import COMP_AREAS
 from ..core.session import EditorSession
 from ..i18n import get_language
@@ -364,11 +364,13 @@ class NewLeagueDialog(QDialog):
             # Optional auto-create placeholder clubs cloned from first available club
             if self.chk_auto.isChecked():
                 n_new = int(self.spn_auto.value())
-                src_tid = tids[0] if tids else next(iter(self.session.db.visible_teams().keys()))
+                area = self.cmb_area.currentData()
+                src_tid = tids[0] if tids else self.session.db.template_club(int(area) if area is not None else None)
                 prefix = nm[:16].strip()
                 out_root = self.session.profile.output_livecpk_dir()
                 for i in range(1, n_new + 1):
-                    nt = self.session.db.create_new_team(src_tid, f"{prefix} Club {i:02d}", f"C{i:02d}", None)
+                    nt = self.session.db.create_new_team(src_tid, f"{prefix} Club {i:02d}", f"C{i:02d}", None,
+                                                         tactics_tid=gamesync.first_game_plan(self.session))
                     tids.append(nt.id)
                     if out_root:
                         team_io.give_new_team_kits(self.session, src_tid, nt.id)

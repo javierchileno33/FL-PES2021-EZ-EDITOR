@@ -443,7 +443,7 @@ def import_league_pack(session, path: str, template_tid: int | None = None) -> d
     try:
         with zipfile.ZipFile(path) as zf:
             info = json.loads(zf.read("league/league.json"))
-            tpl = template_tid if template_tid in db.teams else next(iter(db.teams))
+            tpl = template_tid if template_tid in db.teams else db.template_club(int(info["area"]))
             comp = db.create_new_league(
                 name=info["name"], code=info["code"], conf=int(info["conf"]), team_ids=[], area=int(info["area"]),
             )

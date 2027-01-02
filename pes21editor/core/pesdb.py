@@ -529,6 +529,18 @@ class TeamRecord:
         self.raw = buf
         return bytes(buf)
 
+    def drop_source_identity(self, club: "TeamRecord | None" = None) -> None:
+        """Clean a clone: only its own name is left, and with `club` its country, coach and kind are that club's.
+
+        A national team also has its name in the other languages of the game, which shows those instead of
+        the one at +0x170 (16 Chilean clubs cloned from Ireland were all called "Irlanda"). Clubs leave them empty.
+        """
+        if club is not None:
+            self.raw[0x0C:0x58] = club.raw[0x0C:0x58]
+            self.manager_id, self.stadium_id = club.manager_id, club.stadium_id
+        for a, b in ((0x58, 0x170), (0x1B6, 0x372), (0x376, len(self.raw))):
+            self.raw[a:b] = bytes(b - a)
+
 
 @dataclass
 class AssignmentRecord:
@@ -1536,9 +1548,35 @@ class PesDatabase:
         self.rebuild_indexes()
         return True
 
+    def _is_club(self, team_id: int) -> bool:
+        """A playable club: not a national team, a Classics side nor one of Master League's internal teams."""
+        t = self.teams.get(team_id)
+        return (
+            t is not None
+            and not t.raw[0x47] & 0x80
+            and t.raw[0x4F] != 0x53
+            and t.name.strip() not in ("", "-")
+            and not t.name.strip().lower().endswith(" classics")
+        )
+
+    def template_club(self, area: int | None = None) -> int:
+        """Club to clone for the new ones of a league: one of the country's first league when there is one.
+
+        Never `next(iter(teams))`: the first team of Football Life is the national team of Ireland.
+        """
+        comps = sorted((c for c in self.competitions.values() if c.is_league), key=lambda c: (c.area != area, c.id))
+        for comp in comps:
+            for tid in self.comp_teams.get(comp.id, []):
+                if self._is_club(tid):
+                    return tid
+        return next((tid for tid in self.teams if self._is_club(tid)), next(iter(self.teams)))
+
     def create_new_team(self, source_tid: int, name: str, short_name: str, target_comp_id: int | None = None,
-                        share_squad: bool = True) -> TeamRecord:
-        """Clone `source_tid` (Team, squad assignments, Tactics, TacticsFormation) into a brand-new Team ID."""
+                        share_squad: bool = True, tactics_tid: int | None = None) -> TeamRecord:
+        """Clone `source_tid` (Team, squad assignments, Tactics, TacticsFormation) into a brand-new Team ID.
+
+        `tactics_tid`: take the tactics from this other team.
+        """
         src = self.teams.get(source_tid)
         if src is None:
             raise ValueError(f"Source team {source_tid} not found")
@@ -1548,6 +1586,11 @@ class PesDatabase:
         new_team.id = new_tid
         new_team.name = name.strip()
         new_team.short_name = short_name.strip().upper()[:3]
+        club = None
+        if not self._is_club(source_tid):
+            comp = self.competitions.get(target_comp_id) if target_comp_id is not None else None
+            club = self.teams[self.template_club(comp.area if comp else None)]
+        new_team.drop_source_identity(club)
         new_team.licensed = True  # a clone of a fake club would keep its fake crest and lose its kits
         new_team.dirty = True
         self.teams[new_tid] = new_team
@@ -1558,11 +1601,13 @@ class PesDatabase:
         next_row = max((a.row_id for a in self.assignments), default=0) + 1
         for idx, a in enumerate(self.team_squads.get(source_tid, []) if share_squad else []):
             self.assignments.append(AssignmentRecord(next_row, a.player_id, new_tid, a.pack))
+            self.assignments[-1].order = idx  # no Game Plan in EDIT00000000 yet: the XI is `order` 0..10
             next_row += 1
         self.dirty_tables.add("PlayerAssignment")
 
         # Clone ALL Tactics rows for source_tid (every team in FL 2027 requires 2 rows in Tactics.bin!)
-        src_tacs = [(k, strat) for k, club, strat in self.tactics_rows if club == source_tid]
+        src_tacs = [(k, strat) for k, club, strat in self.tactics_rows
+                    if club == (source_tid if tactics_tid is None else tactics_tid)]
         if src_tacs:
             next_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
             for src_key, src_strat in src_tacs:
@@ -1584,6 +1629,8 @@ class PesDatabase:
             self.add_team_to_comp(new_tid, target_comp_id, remove_from_other_league=False)
         else:
             self.rebuild_indexes()
+        if tactics_tid is not None:
+            self.fix_starting_elevens([new_tid])
         return new_team
 
     def next_player_id(self) -> int:

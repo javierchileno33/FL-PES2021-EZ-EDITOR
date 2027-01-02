@@ -308,16 +308,18 @@ class MainWindow(QMainWindow):
         keepers and defenders. Put each team's best XI for its formation first.
         """
         db = self.session.db
+        only = None
         if self.session.edit_file is not None:
-            ans = QMessageBox.question(
-                self,
-                "Fix starting XIs",
-                "EDIT00000000 is loaded: its Game Plans already hold the lineups, and changing the "
-                "PlayerAssignment order can mix them up.\n\nFix the PlayerAssignment order anyway?",
-            )
-            if ans != QMessageBox.StandardButton.Yes:
+            # Teams with a Game Plan keep it: changing their PlayerAssignment order too mixes up the XI
+            only = [tid for tid in dict.keys(db.team_squads) if tid in db.teams
+                    and tid not in self.session.edit_file.gp_slots]
+            if not only:
+                QMessageBox.information(
+                    self, "Fix starting XIs",
+                    "Nothing to fix: EDIT00000000 already holds the line-up of every team.",
+                )
                 return
-        n = db.fix_starting_elevens()
+        n = db.fix_starting_elevens(only)
         self._update_title_and_status()
         QMessageBox.information(
             self,
