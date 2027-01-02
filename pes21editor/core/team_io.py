@@ -31,6 +31,8 @@ def fit_emblem_png(img: Image.Image, size: int) -> Image.Image:
     return canvas
 
 
+MAX_SQUAD = 40  # the game's limit of players per club
+
 # Real crest names, then the fake-crest names an unlicensed club (Team.bin +0x54 = 0x04) is drawn with.
 EMBLEM_SIZES = (
     ("_r_ll.png", 512), ("_r_l.png", 256), ("_r.png", 128),
@@ -271,13 +273,18 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         if len(slots) == 11:
             session.update_formation(team_id, 0, slots)
 
-    # Import players into existing squad slots (preserving IDs so assignments stay valid)
+    # Import players into existing squad slots (preserving IDs so assignments stay valid). A club with
+    # fewer players than the file (or none: all released) gets the missing ones as new players.
     imported_players = payload.get("players", [])
-    cur_squad = session.db.team_squads.get(team_id, [])
-    updated_count = 0
-    for idx, pdata in enumerate(imported_players):
+    cur_squad = list(session.db.team_squads.get(team_id, []))
+    updated_count = created_count = 0
+    for idx, pdata in enumerate(imported_players[:MAX_SQUAD]):
         if idx >= len(cur_squad):
-            break
+            new_p = session.db.create_player_from_raw(base64.b64decode(pdata["raw_b64"]))
+            session.db.add_player_to_team(new_p.id, team_id, int(pdata.get("shirt_num") or 0))
+            session.mark_player_modified(new_p.id)
+            created_count += 1
+            continue
         target_p = session.db.players.get(cur_squad[idx].player_id)
         if target_p is None:
             continue
@@ -306,7 +313,7 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         if pdata.get("shirt_num"):
             session.db.set_shirt_number(team_id, orig_id, int(pdata["shirt_num"]))
         updated_count += 1
-    if updated_count:
+    if updated_count or created_count:
         session.mark_squad_modified(team_id)
 
     emblem_written = False
@@ -320,4 +327,4 @@ def apply_team_payload(session, team_id: int, payload: dict) -> dict:
         session.game_files.invalidate_crest(team_id)
         emblem_written = True
 
-    return {"players_updated": updated_count, "emblem_written": emblem_written}
+    return {"players_updated": updated_count, "players_created": created_count, "emblem_written": emblem_written}
