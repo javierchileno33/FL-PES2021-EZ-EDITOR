@@ -944,6 +944,46 @@ def test_sider_modules_installer() -> None:
     print("[OK] FL Mod Studio modules installer")
 
 
+def test_import_into_empty_club() -> None:
+    """A team file over a club with no players (all released) creates them; a short squad is completed."""
+    import base64
+    import tempfile
+    import types
+
+    from pes21editor.core import pesdb as P, team_io
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = _tiny_db(tmp)
+    touched = []
+    ses = types.SimpleNamespace(
+        db=db, profile=types.SimpleNamespace(output_livecpk_dir=lambda: ""), mark_team_modified=touched.append,
+        mark_player_modified=touched.append, mark_squad_modified=touched.append)
+
+    def payload(n, tag):
+        rows = []
+        for i in range(n):
+            rec = P.PlayerRecord.from_bytes(bytes(P.P_REC))
+            rec.names = [f"{tag} {i}"] * len(rec.names)
+            rows.append({"shirt_num": i + 1, "raw_b64": base64.b64encode(rec.to_bytes()).decode()})
+        return {"name": tag, "players": rows}
+
+    def squad(tid):
+        return [(db.players[a.player_id].names[0], a.shirt_num) for a in db.team_squads[tid]]
+
+    assert not db.team_squads.get(5)
+    rep = team_io.apply_team_payload(ses, 5, payload(20, "New"))
+    assert (rep["players_updated"], rep["players_created"]) == (0, 20)
+    assert squad(5) == [(f"New {i}", i + 1) for i in range(20)]
+    ids = [a.player_id for a in db.team_squads[5]]
+    assert len(set(ids)) == 20 and set(ids) <= set(touched)
+
+    rep = team_io.apply_team_payload(ses, 5, payload(45, "Long"))  # keeps the ids it had, stops at the game's limit
+    assert (rep["players_updated"], rep["players_created"]) == (20, 20)
+    assert squad(5) == [(f"Long {i}", i + 1) for i in range(40)]
+    assert [a.player_id for a in db.team_squads[5]][:20] == ids
+    print("[OK] import into an empty club")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_team_license_flag()
@@ -955,6 +995,7 @@ if __name__ == "__main__":
     test_overall_like_the_game()
     test_new_competitions_and_world_file()
     test_sider_modules_installer()
+    test_import_into_empty_club()
     if "--ci" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtWidgets import QApplication

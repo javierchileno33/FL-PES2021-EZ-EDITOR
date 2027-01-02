@@ -820,7 +820,7 @@ class TeamsTab(QWidget):
             QMessageBox.information(
                 self,
                 "Import team",
-                f"Imported team data ({res['players_updated']} players updated).",
+                f"Imported team data ({res['players_updated']} players updated, {res['players_created']} created).",
             )
         except Exception as exc:
             QMessageBox.critical(self, "Import team", str(exc))
@@ -884,7 +884,7 @@ class TeamsTab(QWidget):
             QMessageBox.information(
                 self,
                 "Import pack",
-                f"Imported {name}: {r['players_updated']} players, {r['crests']} crest files, "
+                f"Imported {name}: {r['players_updated']} players updated, {r['players_created']} created, {r['crests']} crest files, "
                 f"{r['kit_files']} kit files, {r['face_files']} face files, {r['appearance']} appearance records.\n"
                 "Use File > Save to write the database.",
             )

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.23
+- **Importing a team now works on a club with no players.** The players were only written over the ones the club already had, so after releasing the whole squad *Import FULL pack* and *Import team* brought the crest and the kits but nobody to play. The missing players are now created as new ones, also when the club has fewer players than the file.
+- The message at the end says how many players were updated and how many were created.
+- Not yet verified in game.
+
 ## 0.1.22
 - **Best XI fixed: every team gets the best player for each position of its own formation.** It is now the combination with the highest total, counting how good each player is *in that position*. Before, a place could go to someone who never plays there because another place was filled first.
 - **It works with EDIT00000000 loaded.** It uses the formation stored in your save and writes the line-up there. In 0.1.19 and 0.1.20 it only reordered `PlayerAssignment.bin`, which scrambled the teams in the game, and 0.1.21 skipped them.
