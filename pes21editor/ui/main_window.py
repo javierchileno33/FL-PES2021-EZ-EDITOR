@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..config import AppConfig
 from ..core.editfile import decrypt_save_file, encrypt_save_file
-from ..core.session import EditorSession, install_fl27_leagues_engine, install_fl27_pack_modules
+from ..core.packmodules import install_fl27_leagues_engine, install_fl27_pack_modules
+from ..core.session import EditorSession
 from ..i18n import set_language, tr
 from .cups_tab import CupsTab
 from .kits_dialog import GameKitsDialog
@@ -174,7 +175,8 @@ class MainWindow(QMainWindow):
         ]
         m_mods.addSeparator()
         fl_acts.append(_add(m_mods, "Install FL 2027 New Leagues Engine (Sider Lua)...", self._install_fl27_engine))
-        fl_acts.append(_add(m_mods, "Install FL26 pack modules (all fl26*.lua / .dll)...", self._install_fl27_pack))
+        fl_acts.append(_add(m_mods, "Install / update FL26 pack modules (all fl26*.lua / .dll)...", self._install_fl27_pack))
+        fl_acts.append(_add(m_mods, "Promotion and relegation of new leagues (fl26world.txt)...", self._write_world_file))
         if fl_only:  # these patch FL_2027.exe: on PES 2021 they stop the game from starting
             for _act in fl_acts:
                 _act.setEnabled(False)
@@ -385,25 +387,59 @@ class MainWindow(QMainWindow):
         ans = QMessageBox.question(
             self,
             "Install FL26 pack modules",
-            "Copy the bundled FL26 pack modules (fl26chain, fl26clubs, fl26comptab, fl26swiss, fl26regen, ... and\n"
-            f"their .dll files) into:\n{sdir}\\modules\n\nand register the missing ones in sider.ini (with backup)?\n\n"
-            "Modules or lines already there are never overwritten, removed or reordered. If an antivirus deletes the\n"
-            ".dll files, add the SiderAddons folder to its exclusions first.",
+            "Copy the modules of FL Mod Studio 0.5.0 (by Matozanato and team; fl26chain, fl26clubs, fl26comptab,\n"
+            f"fl26swiss, fl26regen, ... and their .dll files) into:\n{sdir}\\modules\n\nand load them in sider.ini?\n\n"
+            "Modules an older EZ EDITOR installed are updated; a file of any other version is left alone. In\n"
+            "sider.ini only fl26 lines change (missing ones, a second line of the same one, their order).\n"
+            "Everything is backed up first. Close the game before. If an antivirus deletes the .dll files, add\n"
+            "the SiderAddons folder to its exclusions first.",
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
         try:
             from ..config import BACKUP_DIR
             bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
-            copied, registered = install_fl27_pack_modules(sdir, backup_root=bdir)
+            res = install_fl27_pack_modules(sdir, backup_root=bdir)
             QMessageBox.information(
                 self,
                 "FL26 pack modules",
-                f"Copied {len(copied)} new file(s) and registered {len(registered)} module(s) in sider.ini.\n"
-                + ("\nRegistered:\n" + "\n".join(registered) if registered else "\nNothing new to register."),
+                res.summary().replace("; ", "\n") + "\n\nRestart the game via Sider.",
             )
         except Exception as exc:
             QMessageBox.critical(self, "FL26 pack modules", str(exc))
+
+    def _write_world_file(self) -> None:
+        from ..config import BACKUP_DIR
+        from ..core import worldconf
+
+        title = "Promotion and relegation of new leagues"
+        sess = self.session
+        sdir = sess.profile.sider_dir
+        if not sdir or not os.path.isdir(sdir):
+            QMessageBox.warning(self, title, "Configure SiderAddons folder first in File > Game & Sider folders.")
+            return
+        ours = worldconf.our_leagues(sess.db)
+        if not ours:
+            QMessageBox.information(self, title, "This database has no leagues created with the editor.")
+            return
+        if not os.path.isfile(os.path.join(sdir, "modules", "fl26chain.lua")):
+            QMessageBox.warning(self, title, "Install the FL26 pack modules first (Tools > Sider modules).")
+            return
+        names = "\n".join("- " + sess.db.competitions[c].display_name("en") for c in ours)
+        ans = QMessageBox.question(
+            self, title,
+            "Write these leagues into SiderAddons\\modules\\fl26world.txt?\n\n" + names + "\n\n"
+            "With this file the modules register the leagues in every season and move clubs up and down between "
+            "linked divisions. From then on it is kept up to date on every save. To go back, delete the file.\n\n"
+            "It takes effect in a NEW Master League.")
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            path, done = worldconf.create(sess.db, sdir, backup_root=os.path.join(BACKUP_DIR, sess.profile.game_id))
+            QMessageBox.information(self, title, f"{len(done)} league(s) written to:\n{path}\n\n"
+                                    "Save the database too (File > Save) and restart the game via Sider.")
+        except Exception as exc:
+            QMessageBox.critical(self, title, str(exc))
 
     def _install_all_modules(self) -> None:
         """One click: every Sider module this editor knows, so a clean install works like the main one."""
@@ -421,12 +457,13 @@ class MainWindow(QMainWindow):
             "Add all modules",
             f"Install into {sdir}:\n"
             "1. FL 2027 New Leagues Engine (fl26caps, regs2000, hdr255, slots465)\n"
-            "2. the 42 FL26 pack modules (chain, clubs, comptab, swiss, regen... and their .dll)\n"
+            "2. the FL26 pack modules of FL Mod Studio 0.5.0 (chain, clubs, comptab, swiss, regen... and their .dll)\n"
             "3. flflags.lua (league flags) and flmenuorder.lua (league order) for this database\n"
             "4. the editor's livecpk folder first in sider.ini\n"
             "5. UniformParameter.bin entries for clubs with Kitserver kits\n\n"
-            "sider.ini is backed up first; existing pack files are never overwritten, and no line is "
-            "removed or reordered. If an antivirus deletes the .dll files, add SiderAddons to its exclusions.",
+            "Everything is backed up first. Modules an older EZ EDITOR installed are updated, files of any other "
+            "version are left alone, and in sider.ini only the fl26 lines are put in their load order. "
+            "If an antivirus deletes the .dll files, add SiderAddons to its exclusions.",
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -440,8 +477,8 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001 - report every step, keep going
                 errors.append(f"FAIL {label}: {exc}")
 
-        step("New Leagues Engine", lambda: f"{len(install_fl27_leagues_engine(sdir, backup_root=bdir))} files")
-        step("FL26 pack", lambda: "{} files copied, {} registered".format(*map(len, install_fl27_pack_modules(sdir, backup_root=bdir))))
+        step("New Leagues Engine", lambda: install_fl27_leagues_engine(sdir, backup_root=bdir).summary())
+        step("FL26 pack", lambda: install_fl27_pack_modules(sdir, backup_root=bdir).summary())
         step("livecpk root", lambda: ensure_sider_livecpk_root(sdir, sess.profile.output_livecpk_name, bdir))
         step("flflags.lua", lambda: leagueflags.install(sess.db, sdir, backup_root=bdir) or "nothing needed")
         step("flmenuorder.lua", lambda: menuorder.install(sess.db, sdir, backup_root=bdir) or "nothing needed")
@@ -458,7 +495,7 @@ class MainWindow(QMainWindow):
         ans = QMessageBox.question(
             self,
             "Install FL 2027 New Leagues Engine",
-            "Install Matozanato's MIT-licensed Sider Lua expansion modules\n"
+            "Install the capacity modules of FL Mod Studio 0.5.0 (by Matozanato and team)\n"
             "(fl26caps.lua, fl26regs2000.lua, fl26hdr255.lua, fl26slots465.lua)\n"
             f"into:\n{sdir}\\modules\n\nand register them in sider.ini (with backup)?\n\n"
             "This unlocks 8,000 teams, 2,000 regulations, 465 competition slots and custom league IDs (150+) in FL_2027.exe.",
@@ -468,12 +505,11 @@ class MainWindow(QMainWindow):
         try:
             from ..config import BACKUP_DIR
             bdir = os.path.join(BACKUP_DIR, self.session.profile.game_id)
-            installed = install_fl27_leagues_engine(sdir, backup_root=bdir)
+            res = install_fl27_leagues_engine(sdir, backup_root=bdir)
             QMessageBox.information(
                 self,
                 "FL 2027 Engine Installed",
-                f"Installed {len(installed)} Sider Lua modules and updated sider.ini:\n"
-                + "\n".join(os.path.basename(p) for p in installed)
+                res.summary().replace("; ", "\n")
                 + "\n\nLaunch the game via FL 2027 start.exe (with Sider).",
             )
         except Exception as exc:

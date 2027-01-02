@@ -653,6 +653,178 @@ def test_overall_like_the_game() -> None:
     print("[OK] Overall formula of the game and ability shift")
 
 
+def _tiny_db(folder: str):
+    """A database with one league and one cup, and 60 clubs without a league (no game files needed)."""
+    from pes21editor.core import pesdb as P
+
+    comp = bytearray(P.COMP_REC)
+    comp[0], comp[3] = 67, 18 << 3
+    regs = b""
+    for cid, rid, kind in ((67, 67, 4), (68, 68, 3), (68, 12322, 3)):
+        r = bytearray(P.REG_REC)
+        r[2:4], r[8], r[9] = rid.to_bytes(2, "little"), cid, kind
+        regs += bytes(r)
+    teams = b""
+    for tid in range(1, 61):
+        t = bytearray(P.T_REC)
+        t[8:12] = tid.to_bytes(4, "little")
+        teams += bytes(t)
+    for name, raw in (("Player", b""), ("Team", teams), ("PlayerAssignment", b""), ("Competition", bytes(comp)),
+                      ("CompetitionRegulation", regs), ("CompetitionEntry", b"")):
+        with open(os.path.join(folder, name + ".bin"), "wb") as fh:
+            fh.write(P.wesys_pack(raw))
+    return PesDatabase(folder)
+
+
+def test_new_competitions_and_world_file() -> None:
+    """Regulation ids a season can use, and fl26world.txt in step with the leagues of the editor."""
+    from pes21editor.core import pesdb as P, worldconf as W
+
+    assert not set(P.EXTRA_LEAGUE_REG_IDS) & set(P.CUP_REG_IDS)
+    with tempfile.TemporaryDirectory() as tmp:
+        db = _tiny_db(tmp)
+        b = db.create_new_league("Primera B", "CHL_B", conf=4, team_ids=list(range(1, 17)), area=18)
+        c = db.create_new_league("Segunda", "CHL_C", conf=4, team_ids=list(range(17, 31)), area=18)
+        cup = db.create_domestic_cup("Copa B", "CHL_CUP_B", b.id, team_ids=list(range(1, 17)))
+        rb, rc = W.league_reg_id(db, b.id), W.league_reg_id(db, c.id)
+        assert (rb, rc) == (11, 60), (rb, rc)  # was 12323 once the native ids were gone
+        rcup = next(int.from_bytes(r[2:4], "little") for r in db._reg_records if r[8] == cup.id)
+        assert rcup in P.CUP_REG_IDS, rcup
+        for i in range(20):  # past the 15 native ids
+            last = db.create_new_league(f"L{i}", f"L{i}", conf=4, area=18)
+        assert W.league_reg_id(db, last.id) in P.EXTRA_LEAGUE_REG_IDS
+        low = [int.from_bytes(r[2:4], "little") & 0x3FF for r in db._reg_records]
+        assert len(set(low)) == len(low) - (12322 & 0x3FF in low[:2]), low
+
+        db = _tiny_db(tmp)
+        b = db.create_new_league("Primera B", "CHL_B", conf=4, team_ids=list(range(1, 17)), area=18)
+        sider = os.path.join(tmp, "sider")
+        os.makedirs(os.path.join(sider, "modules"))
+        path, bdir = W.world_path(sider), os.path.join(tmp, "bak")
+        assert W.apply(db, sider, bdir) is None and not os.path.exists(path)  # never created by a save
+        db.link_promotion_relegation(67, b.id)
+        W.create(db, sider, bdir)
+
+        def lines() -> list[str]:
+            with open(path, encoding="utf-8", newline="") as fh:
+                return fh.read().splitlines()
+
+        first = lines()
+        assert first[:2] == ["# fl26world 1", "world PES21EditorAIo"]
+        assert " conf=0 " in first[2] and " tier=2 above=67 promote=3 demote=0 clubs=16 " in first[2], first
+        assert first[2].endswith(" name=Primera B") and len(first) == 3, first
+        assert W.apply(db, sider, bdir) is None  # nothing to change, nothing written
+
+        keep = "league 500 cid=9 conf=2 name=Somebody else's conf=7"
+        with open(path, "a", encoding="utf-8", newline="") as fh:
+            fh.write(keep + "\n")
+        c = db.create_new_league("Segunda", "CHL_C", conf=4, team_ids=list(range(17, 31)), area=18)
+        db.link_promotion_relegation(b.id, c.id)
+        assert W.apply(db, sider, bdir) == path
+        now = lines()
+        assert " demote=3 " in now[2] and keep in now, now
+        assert now[4].startswith("league 60 ") and " tier=3 above=11 promote=3 demote=0 clubs=14 " in now[4], now
+        assert W.set_cup(sider, 68, 11, 32, bdir) and lines()[2].endswith(" cup=68 cupall=1 cupn=32 name=Primera B")
+        d = db.create_new_league("Otra", "CHL_D", conf=4, team_ids=list(range(31, 41)), area=18)
+        db.link_promotion_relegation(d.id, b.id)  # linked elsewhere: the old upper division lets go
+        assert db.get_promotion_relegation(67) == (None, None), db.get_promotion_relegation(67)
+        assert db.get_promotion_relegation(b.id) == (d.id, c.id)
+        db.link_promotion_relegation(67, b.id)
+        db.delete_competition(d.id)
+        db.delete_competition(c.id)
+        W.apply(db, sider, bdir)
+        assert len(lines()) == 4 and " demote=0 " in lines()[2], lines()
+
+        # conf goes before the name, which takes the rest of the line
+        text, changed = W.patch_text("league 93 cid=1 conf=4 name=B\r\nleague 94 cid=2 name=C\r\n", {93, 94})
+        assert text == "league 93 cid=1 conf=0 name=B\r\nleague 94 cid=2 conf=0 name=C\r\n", text
+        assert changed == [93, 94]
+    print("[OK] New league / cup ids and fl26world.txt")
+
+
+def test_sider_modules_installer() -> None:
+    """FL Mod Studio's modules: fresh, update of ours, other versions untouched, one of each twin, load order."""
+    import json
+
+    from pes21editor.core import chaincups, packmodules as M
+
+    res_dir = M._resources_dir()
+    for folder in ("sider_fl27", "sider_pack"):
+        for n in os.listdir(os.path.join(res_dir, folder)):
+            head = M._read(os.path.join(res_dir, folder, n))[:2]
+            assert (head == b"MZ") == n.endswith(".dll"), n
+
+    def read(p: str) -> bytes:
+        return M._read(p)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        sider, bak = os.path.join(tmp, "s"), os.path.join(tmp, "b")
+        mods, ini = os.path.join(sider, "modules"), os.path.join(sider, "sider.ini")
+        os.makedirs(mods)
+        stock = '[sider]\r\nluajit.ext.enabled = 1\r\nlua.enabled = 1\r\n\tlua.module = "common\\kits.lua"\r\n'
+        with open(ini, "w", newline="") as fh:
+            fh.write(stock)
+        a = M.install_fl27_leagues_engine(sider, bak)
+        assert len(a.copied) == 4 and len(a.registered) == 4, a
+        b = M.install_fl27_pack_modules(sider, bak)
+        assert not b.kept and not b.updated, b
+        text = read(ini).decode()
+        assert text.count("\r\n") == text.count("\n")
+        got = [M._module_of(ln) for ln in text.split("\r\n")]
+        on = [n for n, act in got if act and n in M.ORDER or n in M.TWIN]
+        order = [M.ORDER.index(M._canon(n)) for n in on]
+        assert order == sorted(set(order)), on  # in order and no twin twice
+        assert on[0] == "fl26gameguard" and "fl26wm" in on
+        assert all(ln in text.split("\r\n") for ln in stock.split("\r\n"))
+        assert text.index("fl26wm") < text.index("common\\kits.lua")
+        before = read(ini)
+        again = M.install_fl27_pack_modules(sider, bak)
+        assert read(ini) == before and not (again.copied or again.updated or again.registered), again
+
+        # an older chain of ours with the cup block: updated, block kept
+        with open(os.path.join(res_dir, "previous_modules.json"), encoding="utf-8") as fh:
+            previous = json.load(fh)
+        chaincups.set_cup(sider, 68, 67, 93, 32, backup_root=bak)
+        chain = os.path.join(mods, "fl26chain.lua")
+        assert M.install_fl27_pack_modules(sider, bak).kept == []  # the block alone is not another version
+        cups = chaincups.read_cups(sider)
+        with open(chain, "ab") as fh:
+            fh.write(b"-- old\n")
+        previous["fl26chain.lua"] = [M._digest(chaincups.without_block(read(chain)))]
+        real, M.json.load = M.json.load, lambda fh: previous
+        try:
+            up = M.install_fl27_pack_modules(sider, bak)
+        finally:
+            M.json.load = real
+        assert up.updated == ["fl26chain.lua"] and chaincups.read_cups(sider) == cups, up
+        assert not read(chain).endswith(b"-- old\n")
+
+        # somebody else's version: the whole module stays, its .dll too
+        with open(os.path.join(mods, "fl26swiss.lua"), "wb") as fh:
+            fh.write(b"-- mine\n")
+        os.remove(os.path.join(mods, "fl26swiss.dll"))
+        other = M.install_fl27_pack_modules(sider, bak)
+        assert other.kept == ["fl26swiss.lua"] and not os.path.exists(os.path.join(mods, "fl26swiss.dll")), other
+
+        # both twins on and a module at the end: one is switched off, the order is repaired
+        r = M.Installed()
+        src = ['lua.module = "fl26caps.lua"', 'lua.module = "fl26regs600.lua"', 'lua.module = "fl26regs2000.lua"',
+               ';lua.module = "fl26wm.lua"', 'lua.module = "x.lua"', 'lua.module = "fl26gameguard.lua"']
+        out = M.arrange(src, ["fl26gameguard", "fl26caps", "fl26regs600", "fl26wm"], r)
+        assert out == ['lua.module = "fl26gameguard.lua"', 'lua.module = "fl26caps.lua"',
+                       ';lua.module = "fl26regs2000.lua"', 'lua.module = "fl26regs600.lua"',
+                       'lua.module = "x.lua"', 'lua.module = "fl26wm.lua"'], out
+        assert r.disabled == ["fl26regs2000.lua"] and r.registered == ["fl26wm.lua"] and r.reordered, r
+        open(os.path.join(sider, "PES2021.exe"), "w").close()
+        for fn in (M.install_fl27_leagues_engine, M.install_fl27_pack_modules):
+            try:
+                fn(sider, bak)
+            except ValueError:
+                continue
+            raise AssertionError("FL26 modules went into PES 2021")
+    print("[OK] FL Mod Studio modules installer")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_team_license_flag()
@@ -660,6 +832,8 @@ if __name__ == "__main__":
     test_edit_file_players_and_roles()
     test_nothing_gets_damaged()
     test_overall_like_the_game()
+    test_new_competitions_and_world_file()
+    test_sider_modules_installer()
     if "--ci" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtWidgets import QApplication

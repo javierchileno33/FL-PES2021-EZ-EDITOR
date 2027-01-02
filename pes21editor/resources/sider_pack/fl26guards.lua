@@ -1,4 +1,4 @@
--- fl26guards.lua -- built by tools/lbpack.py from fl26nullguard.lua, fl26nullguard2.lua, fl26nullguard4.lua, fl26nullguard5.lua, fl26nullguard7.lua, fl26nullguard8.lua, fl26nullguard9.lua, fl26nullguard10.lua, fl26nullguard11.lua, fl26nullguard12.lua, fl26nullguard13.lua, fl26nullguard14.lua, fl26nullguard15.lua, fl26nullguard16.lua; edit those files, not this one.
+-- fl26guards.lua -- built by tools/lbpack.py from fl26nullguard.lua, fl26nullguard2.lua, fl26nullguard4.lua, fl26nullguard5.lua, fl26nullguard7.lua, fl26nullguard8.lua, fl26nullguard9.lua, fl26nullguard10.lua, fl26nullguard11.lua, fl26nullguard12.lua, fl26nullguard13.lua, fl26nullguard14.lua, fl26nullguard15.lua, fl26nullguard16.lua, fl26nullguard17.lua, fl26nullguard18.lua, fl26nullguard19.lua, fl26nullguard20.lua; edit those files, not this one.
 -- Each part logs as it always did. Sider's Lua has no pcall, so a part whose init raises
 -- stops the ones after it -- the order puts the oldest, most tried guards first.
 
@@ -1007,11 +1007,16 @@ local WIDE_SITE = "8b542440488b4c24488b149190"
 local WIDE_TRAMP = "8b542440488b4c24484885c974098b149190e92e817afee9b1857afe00000000"
 
 function m.init(ctx)
+  -- this game's two sites, chosen for this init only: the list above is not changed, so an init
+  -- again in the same Lua state starts from it again instead of from the last init's choice
+  -- (Football4Life, 24.11.2026: after an init that took the u32 layout and was refused, one on
+  -- the u16 layout refused bytes that were right). The bytes chosen are the same as before.
+  local patches = { patches[1], patches[2] }
   local n = #patches
   if memory.read(patches[2].va, #WIDE_SITE / 2) == unhex(WIDE_SITE) then
-    patches[1].new = WIDE_TRAMP
-    patches[1].why = patches[1].why:gsub("movzx edx,word", "mov edx,dword")
-    patches[2].old = WIDE_SITE
+    local t, s = patches[1], patches[2]
+    patches[1] = { va = t.va, old = t.old, new = WIDE_TRAMP, why = (t.why:gsub("movzx edx,word", "mov edx,dword")) }
+    patches[2] = { va = s.va, old = WIDE_SITE, new = s.new, why = s.why }
     log("fl26caps: nullguard9: the match id read is already u32 (FL 2027 limits), guarding that one")
   end
   log(string.format("fl26caps: set '%s', %d patches, verifying", "nullguard9", n))
@@ -2166,7 +2171,613 @@ end
 return m
 end)()
 
-local PARTS = { { "fl26nullguard", part0 }, { "fl26nullguard2", part1 }, { "fl26nullguard4", part2 }, { "fl26nullguard5", part3 }, { "fl26nullguard7", part4 }, { "fl26nullguard8", part5 }, { "fl26nullguard9", part6 }, { "fl26nullguard10", part7 }, { "fl26nullguard11", part8 }, { "fl26nullguard12", part9 }, { "fl26nullguard13", part10 }, { "fl26nullguard14", part11 }, { "fl26nullguard15", part12 }, { "fl26nullguard16", part13 } }
+-- ==== fl26nullguard17.lua ====
+local part14 = (function()
+--[[
+fl26caps -- runtime patch applier (nullguard17 set).
+
+Defensive fix, NOT a capacity patch.  5 bytes rewritten in place, a 24-byte stub on a page this
+module allocates at 0x164500000.
+
+Set:     nullguard17
+Summary: a new Master League with "ML Players" no longer picks a random player from an empty list
+         of the user's club (0x14132a8c6): with nothing to pick it goes the way Real Players goes
+         (1 patch at 0x14132a8c6 + the stub)
+
+The bug.  B531 (yongmiss 27.11.2026, FL 2027 1.2, GigaPack): Master League > new career > Choose
+Squad Type = ML Players > any club > OK ends the game with c0000005 at FL_2027.exe+0x132a8fe.
+0x141329ef0 (called only while a career is created, from 0x1412695b0) takes, for the user's club
+when the byte at +0x17893f4 of the game block is 0 (ML Players), the club's players whose +0x150
+is 0 into a list and then lowers attribute 0x2d of randomly picked ones:
+
+    14132a8c6  xor  ebx, ebx
+    14132a8c8  sub  r12, r13          ; r13 the list's first entry, r12 its end
+    14132a8cb  sar  r12, 3            ; the number of entries
+    14132a8d0  ...  0x1415149e0       ; a random index below that number (0 for an empty list)
+    14132a8fe  mov  rcx, [r13+rdi*8]  ; read before the loop's bound is tested
+
+The loop body runs before its bound is tested, so an empty list is read at [null]. The full dumps
+of the rig (01.12., k050j/B531) show the user's club with no players at all: the Master League's
+default players never reached it (fl26clubs answered slot 72, the ML Default clubs, with a league
+of ours; fixed there). This guard is the second line: whatever leaves the list empty, the game
+does not crash on it.
+
+The fix.  The first 5 bytes become a jmp to the stub, which does what they did and leaves the block
+when the list is empty, counting that in the dword at 0x164500040:
+
+    164500000  xor  ebx, ebx
+    164500002  sub  r12, r13
+    164500005  je   0x16450000c              ; empty: nothing to pick
+    164500007  jmp  0x14132a8cb             ; as before
+    16450000c  lock inc dword [0x164500040]
+    164500013  jmp  0x14132a995             ; the path Real Players (the byte at +0x17893f4) takes
+
+0x14132a995 is where the jne at 0x14132a8c0 sends Real Players and where the loop goes when it is
+done; it clears the list itself.  An empty list only skips the lowering of attribute 0x2d, which
+had no player to act on anyway.
+
+Checked offline (tools/native/test_nullguard17.py): the stub run in an emulator (unicorn) with an
+empty list (null and not null) and one of three entries, and the site's old bytes, the code around
+it and that no rel32 jump lands inside the rewritten bytes against the exe.
+
+Install:
+  1. copy this file to <game>\SiderAddons\modules\fl26nullguard17.lua
+  2. add to sider.ini, in the lua.module list:   lua.module = "fl26nullguard17.lua"
+  3. start the game and read sider.log
+Mod Studio ships it inside fl26guards.lua.  Needs luajit.ext.enabled = 1 (the page).
+
+The exe has no ASLR (DllCharacteristics 0x8120), so the addresses are absolute and stable.
+The applier checks that anyway by verifying the bytes before it writes anything.
+--]]
+
+local m = {}
+
+local PAGE = 0x164500000
+
+local patches = {
+  {va=0x164500000,
+   old="000000000000000000000000000000000000000000000000",
+   new="33db4d2be57405e9bfa8e2dcf0ff052d000000e97da9e2dc",
+   why="stub: the site's own xor/sub, then an empty list -> 0x14132a995 (counted at 0x164500040)"},
+  {va=0x14132a8c6,
+   old="33db4d2be5",
+   new="e935571d23",
+   why="ML Players squad (0x141329ef0): the random pick from the user's club list -> the stub at 0x164500000"},
+}
+
+local function unhex(s)
+  local out = {}
+  for i = 1, #s, 2 do
+    out[#out + 1] = string.char(tonumber(string.sub(s, i, i + 1), 16))
+  end
+  return table.concat(out)
+end
+
+local function tohex(s)
+  if s == nil then return "nil" end
+  local out = {}
+  for i = 1, #s do
+    out[#out + 1] = string.format("%02x", string.byte(s, i))
+  end
+  return table.concat(out)
+end
+
+local function reserve(page)
+  if ffi == nil then
+    log("fl26caps: nullguard17: global ffi is nil -- set luajit.ext.enabled = 1 in sider.ini")
+    return false
+  end
+  if not m.cdef then
+    -- a name of our own: another module may already have declared VirtualAlloc
+    ffi.cdef([[ void* fl26ng17_VirtualAlloc(void*, size_t, uint32_t, uint32_t) asm("VirtualAlloc"); ]])
+    m.cdef = true
+  end
+  local function try(kind)
+    local p = ffi.C.fl26ng17_VirtualAlloc(ffi.cast("void*", page), 0x1000, kind, 0x40)
+    return p ~= nil and tonumber(ffi.cast("uint64_t", p)) or 0
+  end
+  local got = try(0x3000)
+  if got ~= page then got = try(0x1000) end
+  if got ~= page then
+    log(string.format("fl26caps: nullguard17: could not get the page at 0x%x (got 0x%x)", page, got))
+    return false
+  end
+  return true
+end
+
+function m.init(ctx)
+  local n = #patches
+  log(string.format("fl26caps: set '%s', %d patches, verifying", "nullguard17", n))
+  if not reserve(PAGE) then
+    log("fl26caps: ABORTED before verifying. Nothing was written; the game is unmodified.")
+    return
+  end
+
+  -- pass 1: read only.  Nothing is written until every site has been confirmed.
+  local bad = 0
+  for i = 1, n do
+    local p = patches[i]
+    local want = unhex(p.old)
+    local cur = memory.read(p.va, #want)
+    if cur ~= want then
+      log(string.format("fl26caps: MISMATCH at 0x%x: found %s, expected %s  [%s]",
+                        p.va, tohex(cur), p.old, p.why))
+      bad = bad + 1
+    end
+  end
+  if bad > 0 then
+    log(string.format("fl26caps: ABORTED, %d of %d sites did not match. "
+                      .. "Nothing was written; the game is unmodified.", bad, n))
+    return
+  end
+
+  -- pass 2: write (the stub first, so the jmp never points at an empty page), then read back
+  local written, failed = 0, 0
+  for i = 1, n do
+    local p = patches[i]
+    local new = unhex(p.new)
+    memory.write(p.va, new)
+    local back = memory.read(p.va, #new)
+    if back == new then
+      written = written + 1
+      log(string.format("fl26caps: [%d/%d] 0x%x %s  %s", i, n, p.va, "rewritten", p.why))
+    else
+      failed = failed + 1
+      log(string.format("fl26caps: WRITE FAILED at 0x%x (%s) -- read back %s",
+                        p.va, p.why, tohex(back)))
+      break
+    end
+  end
+
+  if failed == 0 then
+    log(string.format("fl26caps: applied all %d patches -- %s", written,
+                      "nullguard17: an ML Players squad with no player to pick is left as it is, not read at null (0x14132a8c6)"))
+  else
+    log(string.format("fl26caps: PARTIAL: %d written, %d failed. The game is now in an "
+                      .. "inconsistent state -- quit and report the addresses above.",
+                      written, failed))
+  end
+end
+
+return m
+end)()
+
+-- ==== fl26nullguard18.lua ====
+local part15 = (function()
+--[[
+fl26caps -- runtime patch applier (nullguard18 set).
+
+Defensive fix, NOT a capacity patch.  The 4-byte target of one conditional jump rewritten in place.
+
+Set:     nullguard18
+Summary: the team-condition step of a Master League day (offline::mode::Layer4thProcess18, slot 3,
+         0x140fb3a80) no longer divides by a team's player count when that count is 0
+         (1 patch at 0x140fb3b0c)
+
+The bug.  luiggi223 (02.12.2026, FL 2027 1.2, his own world, a career in its first season):
+Continue on day 223 (the Libertadores round of 16, second leg) ends the game with c0000094 (integer
+divide by zero) at FL_2027.exe+0xfb3c4c, every time from the same save.  0x140fb3a80 is handed a
+context [r12+8] with a team handle and that team's player list (32-byte entries) and works out,
+for three thresholds of the team record (+0x64c, +0x652), the share of the list's players:
+
+    140fb3ac3  mov  rsi, [r12+8]          ; the context
+    140fb3ac8  mov  rax, [rsi+0x10]
+    140fb3acc  sub  rax, [rsi+8]
+    140fb3ad0  sar  rax, 5                ; n, the number of players in the list
+    140fb3ad4  mov  [rbp-0x30], rax
+    140fb3ad8  cmp  eax, 0x23 ; ja 0x140fb3d23   (more than 35: left alone; 0 is not)
+    ...
+    140fb3b01  mov  r14, [rsi+0x10]
+    140fb3b05  mov  rsi, [rsi+8]
+    140fb3b09  cmp  rsi, r14
+    140fb3b0c  je   0x140fb3bb4           ; empty list: straight to the thresholds
+    ...
+    140fb3c46  imul eax, [rbx+0x20], 0x64
+    140fb3c4a  xor  edx, edx
+    140fb3c4c  div  dword [rbp-0x30]      ; count * 100 / n, n = 0
+
+The full dump of the rig (round 5, 02.12.) shows the context's handle 0xffffc2a9: slot 681 of the
+game's team table holds a record with the game's own empty-team id 0x3ffff (no name, no data), and
+three players of the career (107061 Cristiano da Silva, 91905 Adrian Damasiewicz, 182800 Tristan
+Himes; in the world as built at Sporting Cristal, Jagiellonia and Orlando City) name it as their
+club.  The game queues the club of those players for the step (0x140f9add0), finds no context
+for it and makes a new one (0x140f2b670) with an empty list, so n is 0.  How the three got there is
+open; this guard is the line that keeps a career going whatever leaves such a list empty.
+
+The fix.  The je at 0x140fb3b0c, taken exactly when the list is empty (n = 0), now goes to
+0x140fb3ca8 instead of 0x140fb3bb4: the way the step leaves when no threshold is crossed (it frees
+the work tree in rdi = [rbp-0x20] and returns).  An empty list never reaches the division; a list
+with players runs as before.  Nothing is set for the empty team, which has no player to act on.
+
+    old  0f 84 a2 00 00 00   je 0x140fb3bb4
+    new  0f 84 96 01 00 00   je 0x140fb3ca8
+
+Checked offline (tools/native/test_nullguard18.py): the site and the code after it run in an
+emulator (unicorn) with an empty list and one of three players, against the exe's own bytes, and
+the site's old bytes, the code around it and that no jump lands inside the rewritten bytes.
+
+Install:
+  1. copy this file to <game>\SiderAddons\modules\fl26nullguard18.lua
+  2. add to sider.ini, in the lua.module list:   lua.module = "fl26nullguard18.lua"
+  3. start the game and read sider.log
+Mod Studio ships it inside fl26guards.lua.  FL 2026 has other bytes there: it logs a mismatch and
+writes nothing.
+
+The exe has no ASLR (DllCharacteristics 0x8120), so the addresses are absolute and stable.
+The applier checks that anyway by verifying the bytes before it writes anything.
+--]]
+
+local m = {}
+
+local patches = {
+  {va=0x140fb3b0c,
+   old="0f84a2000000",
+   new="0f8496010000",
+   why="Layer4thProcess18 team condition (0x140fb3a80): an empty player list leaves the step (0x140fb3ca8), not divided by 0 at 0x140fb3c4c"},
+}
+
+local function unhex(s)
+  local out = {}
+  for i = 1, #s, 2 do
+    out[#out + 1] = string.char(tonumber(string.sub(s, i, i + 1), 16))
+  end
+  return table.concat(out)
+end
+
+local function tohex(s)
+  if s == nil then return "nil" end
+  local out = {}
+  for i = 1, #s do
+    out[#out + 1] = string.format("%02x", string.byte(s, i))
+  end
+  return table.concat(out)
+end
+
+function m.init(ctx)
+  local n = #patches
+  log(string.format("fl26caps: set '%s', %d patches, verifying", "nullguard18", n))
+
+  -- pass 1: read only.  Nothing is written until every site has been confirmed.
+  local bad = 0
+  for i = 1, n do
+    local p = patches[i]
+    local want = unhex(p.old)
+    local cur = memory.read(p.va, #want)
+    if cur ~= want then
+      log(string.format("fl26caps: MISMATCH at 0x%x: found %s, expected %s  [%s]",
+                        p.va, tohex(cur), p.old, p.why))
+      bad = bad + 1
+    end
+  end
+  if bad > 0 then
+    log(string.format("fl26caps: ABORTED, %d of %d sites did not match. "
+                      .. "Nothing was written; the game is unmodified.", bad, n))
+    return
+  end
+
+  -- pass 2: write, then read back
+  local written, failed = 0, 0
+  for i = 1, n do
+    local p = patches[i]
+    local new = unhex(p.new)
+    memory.write(p.va, new)
+    local back = memory.read(p.va, #new)
+    if back == new then
+      written = written + 1
+      log(string.format("fl26caps: [%d/%d] 0x%x %s  %s", i, n, p.va, "rewritten", p.why))
+    else
+      failed = failed + 1
+      log(string.format("fl26caps: WRITE FAILED at 0x%x (%s) -- read back %s",
+                        p.va, p.why, tohex(back)))
+      break
+    end
+  end
+
+  if failed == 0 then
+    log(string.format("fl26caps: applied all %d patches -- %s", written,
+                      "nullguard18: a team with an empty player list is left out of the day's team-condition step, not divided by 0 (0x140fb3b0c)"))
+  else
+    log(string.format("fl26caps: PARTIAL: %d written, %d failed. The game is now in an "
+                      .. "inconsistent state -- quit and report the addresses above.",
+                      written, failed))
+  end
+end
+
+return m
+end)()
+
+-- ==== fl26nullguard19.lua ====
+local part16 = (function()
+--[[
+fl26caps -- runtime patch applier (nullguard19 set).
+
+Defensive fix, NOT a capacity patch.  One block of 52 bytes rewritten in place; no trampoline, no
+cave, no spare bytes anywhere else.
+
+Set:     nullguard19
+Summary: the second team-condition step of a Master League day (0x140fb3d40, the function right
+         after nullguard18's 0x140fb3a80) leaves a team with an empty player list alone instead of
+         dividing by its player count 0 (1 patch, 52 bytes at 0x140fb3d87)
+
+The bug.  luiggi223 again (02.12.2026, FL 2027 1.2, his world and save, ModStudio candidate k050l
+with nullguard18): Skip Match on day 223, then Next on the Libertadores round of 16 screen ends the
+game with c0000094 (integer divide by zero) at FL_2027.exe+0xfb3def.  nullguard18 kept the first
+step (0x140fb3a80) from its division; the step after it does the same sum for the same empty team
+(the record with the empty-team id 0x3ffff that three players of the career name as their club):
+
+    140fb3d87  mov  rbp, [rbx+0x10]
+    140fb3d8b  sub  rbp, [rbx+8]
+    140fb3d8f  sar  rbp, 5                 ; n, the players in the list (32-byte entries)
+    140fb3d93  cmp  ebp, 0x23
+    140fb3d96  ja   0x140fb3e63            ; more than 35: leave (0 is not caught)
+    140fb3d9c  xor  ecx, ecx
+    140fb3d9e  mov  [rsp+0x68], rdi        ; rdi kept in the caller's home space
+    140fb3da3  mov  rdi, [rbx+0x10]
+    140fb3da7  xor  eax, eax
+    140fb3da9  mov  rbx, [rbx+8]
+    140fb3dad  mov  [rsp+0x28], ecx
+    140fb3db1  mov  [rsp+0x2c], rax
+    140fb3db6  cmp  rbx, rdi
+    140fb3db9  je   0x140fb3ddd            ; empty: rdi back, then on to the division
+    ...
+    140fb3de4  imul eax, ecx, 0x64
+    140fb3def  div  ebp                    ; count * 100 / n, n = 0  (and again at 0x140fb3e17, 0x140fb3e3f)
+
+The fix.  The block 0x140fb3d87..0x140fb3dbb is written again with the same work in the same order,
+except that the bound check is 1..35 instead of 0..35, so an empty list leaves through 0x140fb3e63
+(the step's own way out for a list of more than 35, before rdi is touched) and the cmp/je, which
+can no longer be taken, is gone:
+
+    mov rbp,[rbx+0x10] ; sub rbp,[rbx+8] ; sar rbp,5
+    lea eax,[rbp-1] ; cmp eax,0x22 ; ja 0x140fb3e63        ; n - 1 above 34 (unsigned): n = 0 or n > 35
+    xor ecx,ecx ; mov [rsp+0x68],rdi ; mov rdi,[rbx+0x10] ; xor eax,eax ; mov rbx,[rbx+8]
+    mov [rsp+0x28],ecx ; mov [rsp+0x2c],rax ; nop (2 bytes)  -> the loop at 0x140fb3dc0 as before
+
+eax is set again (xor eax,eax) before anything reads it.  A list of 1..35 players runs exactly as
+before; nothing is set for the empty team, which has no player to act on.  The other functions of
+the exe with the same "sar 5 / cmp 0x23" bound (0x140fb38b0, 0x140fb3ec4) divide by nothing.
+
+Checked offline (tools/native/test_nullguard19.py): the block runs in an emulator (unicorn) against
+the exe's own bytes for 0, 3, 35 and 36 players (patched and not), with rdi, the home slot and the
+zeroed counters compared, and no jump of the exe lands inside the rewritten bytes.
+
+Install:
+  1. copy this file to <game>\SiderAddons\modules\fl26nullguard19.lua
+  2. add to sider.ini, in the lua.module list:   lua.module = "fl26nullguard19.lua"
+  3. start the game and read sider.log
+Mod Studio ships it inside fl26guards.lua.  FL 2026 has other bytes there: it logs a mismatch and
+writes nothing.
+
+The exe has no ASLR (DllCharacteristics 0x8120), so the addresses are absolute and stable.
+The applier checks that anyway by verifying the bytes before it writes anything.
+--]]
+
+local m = {}
+
+local patches = {
+  {va=0x140fb3d87,
+   old="488b6b10482b6b0848c1fd0583fd230f87c700000033c948897c2468488b7b1033c0488b5b08894c2428488944242c483bdf7422",
+   new="488b6b10482b6b0848c1fd058d45ff83f8220f87c400000033c948897c2468488b7b1033c0488b5b08894c2428488944242c6690",
+   why="second team condition step (0x140fb3d40): an empty player list leaves at 0x140fb3e63 like one of more than 35, not divided by 0 at 0x140fb3def"},
+}
+local function unhex(s)
+  local out = {}
+  for i = 1, #s, 2 do
+    out[#out + 1] = string.char(tonumber(string.sub(s, i, i + 1), 16))
+  end
+  return table.concat(out)
+end
+
+local function tohex(s)
+  if s == nil then return "nil" end
+  local out = {}
+  for i = 1, #s do
+    out[#out + 1] = string.format("%02x", string.byte(s, i))
+  end
+  return table.concat(out)
+end
+
+function m.init(ctx)
+  local n = #patches
+  log(string.format("fl26caps: set '%s', %d patches, verifying", "nullguard19", n))
+
+  -- pass 1: read only.  Nothing is written until every site has been confirmed.
+  local bad = 0
+  for i = 1, n do
+    local p = patches[i]
+    local want = unhex(p.old)
+    local cur = memory.read(p.va, #want)
+    if cur ~= want then
+      log(string.format("fl26caps: MISMATCH at 0x%x: found %s, expected %s  [%s]",
+                        p.va, tohex(cur), p.old, p.why))
+      bad = bad + 1
+    end
+  end
+  if bad > 0 then
+    log(string.format("fl26caps: ABORTED, %d of %d sites did not match. "
+                      .. "Nothing was written; the game is unmodified.", bad, n))
+    return
+  end
+
+  -- pass 2: write, then read back
+  local written, failed = 0, 0
+  for i = 1, n do
+    local p = patches[i]
+    local new = unhex(p.new)
+    memory.write(p.va, new)
+    local back = memory.read(p.va, #new)
+    if back == new then
+      written = written + 1
+      log(string.format("fl26caps: [%d/%d] 0x%x %s  %s", i, n, p.va, "rewritten", p.why))
+    else
+      failed = failed + 1
+      log(string.format("fl26caps: WRITE FAILED at 0x%x (%s) -- read back %s",
+                        p.va, p.why, tohex(back)))
+      break
+    end
+  end
+
+  if failed == 0 then
+    log(string.format("fl26caps: applied all %d patches -- %s", written,
+                      "nullguard19: a team with an empty player list is left out of the second team-condition step, not divided by 0 (0x140fb3d87)"))
+  else
+    log(string.format("fl26caps: PARTIAL: %d written, %d failed. The game is now in an "
+                      .. "inconsistent state -- quit and report the addresses above.",
+                      written, failed))
+  end
+end
+
+return m
+end)()
+
+-- ==== fl26nullguard20.lua ====
+local part17 = (function()
+--[[
+fl26caps -- runtime patch applier (nullguard20 set).
+
+Defensive fix, NOT a capacity patch.  Two blocks rewritten in place (13 and 17 bytes); no
+trampoline, no cave, no spare bytes anywhere else.
+
+Set:     nullguard20
+Summary: two steps of a Master League day that look a club up in a competition's list read the
+         list's first entry before they ask whether the list is empty; an empty list now goes the
+         steps' own "not in the list" way (rank -1) instead of reading address 4 (2 patches)
+
+The bug (B543).  sacul96 (28.11.2026, FL 2027, GigaPack): the game closes after the first Copa do
+Brasil match, while the next day loads; Event Viewer: FL_2027.exe+0x12858a8.  lxd8474 (03.12.,
+FL 2027 1.2, Bundesliga, "crashes after the final"): FL_2027.exe+0x128764d.  Both are the same
+lookup in two functions the day's step 0x14128c850 calls one after the other (0x141285730, then
+0x1412874e0).  0x14127d930 fills a list of the clubs of a competition (8-byte entries); for no
+competition (0xffff), or one with no club, the list is empty -- begin = end = 0 -- and the code reads
+the first entry's rank before it compares begin with end:
+
+    1412858a1  mov  rcx, [rbp+0x30]           ; begin
+    1412858a5  mov  r9d, r12d
+    1412858a8  mov  r10d, [rcx+4]             ; <- begin 0: access violation at 4
+    1412858ac  mov  rbx, [rbp+0x38]           ; end
+    1412858b0  cmp  rcx, rbx
+    1412858b3  je   0x141285919               ; empty: [rbp-0x80] = -1, "not in the list"
+
+    141287646  mov  rax, [rbp-0x50]           ; begin (the second list)
+    14128764a  xor  r9d, r9d
+    14128764d  mov  r10d, [rax+4]             ; <- the same read
+    141287651  mov  ecx, [rsp+0x50]
+    141287655  mov  rdi, [rbp-0x48]           ; end
+    141287659  cmp  rax, rdi
+    14128765c  je   0x1412876b6               ; empty: ebx = -1, "not in the list"
+
+The fix.  Each block is written again with the same instructions, the read of the first entry
+moved after the je: the compare and the jump first, so an empty list takes the je before anything
+reads it.  The je's target is the one the game already takes for a list without the club (the loop
+ends without a match and falls to the same -1), so nothing new is reached:
+
+    mov rbx,[rbp+0x38] ; cmp rcx,rbx ; je 0x141285919 ; mov r10d,[rcx+4]
+    mov ecx,[rsp+0x50] ; mov rdi,[rbp-0x48] ; cmp rax,rdi ; je 0x1412876b6 ; mov r10d,[rax+4]
+
+r10 is read only inside the loop (the first entry's rank, compared with every next one); ecx and
+rdi are still set before the je, as the target reads them.  A list with clubs runs exactly as
+before.  Whether that one club then plays in no competition the step can find is the game's own
+"-1" case, which both steps already handle.
+
+Checked offline (tools/native/test_nullguard20.py): both blocks run in an emulator (unicorn)
+against the exe's own bytes, patched and not, for an empty list at 0 (the crash: the old blocks
+fault at address 4, the new ones reach the -1 path) and lists of 1 and 5 clubs (same registers at
+the loop as the old blocks), and no jump of the exe lands inside the rewritten bytes.
+
+Install:
+  1. copy this file to <game>\SiderAddons\modules\fl26nullguard20.lua
+  2. add to sider.ini, in the lua.module list:   lua.module = "fl26nullguard20.lua"
+  3. start the game and read sider.log
+Mod Studio ships it inside fl26guards.lua.  FL 2026 has other bytes there: it logs a mismatch and
+writes nothing.
+
+The exe has no ASLR (DllCharacteristics 0x8120), so the addresses are absolute and stable.
+The applier checks that anyway by verifying the bytes before it writes anything.
+--]]
+
+local m = {}
+
+local patches = {
+  {va=0x1412858a8,
+   old="448b5104488b5d38483bcb7464",
+   new="488b5d38483bcb7468448b5104",
+   why="day step 0x141285730: an empty club list of a competition goes to its -1 path before its first entry is read"},
+  {va=0x14128764d,
+   old="448b50048b4c2450488b7db8483bc77458",
+   new="8b4c2450488b7db8483bc7745c448b5004",
+   why="day step 0x1412874e0: the same for its second list"},
+}
+local function unhex(s)
+  local out = {}
+  for i = 1, #s, 2 do
+    out[#out + 1] = string.char(tonumber(string.sub(s, i, i + 1), 16))
+  end
+  return table.concat(out)
+end
+
+local function tohex(s)
+  if s == nil then return "nil" end
+  local out = {}
+  for i = 1, #s do
+    out[#out + 1] = string.format("%02x", string.byte(s, i))
+  end
+  return table.concat(out)
+end
+
+function m.init(ctx)
+  local n = #patches
+  log(string.format("fl26caps: set '%s', %d patches, verifying", "nullguard20", n))
+
+  -- pass 1: read only.  Nothing is written until every site has been confirmed.
+  local bad = 0
+  for i = 1, n do
+    local p = patches[i]
+    local want = unhex(p.old)
+    local cur = memory.read(p.va, #want)
+    if cur ~= want then
+      log(string.format("fl26caps: MISMATCH at 0x%x: found %s, expected %s  [%s]",
+                        p.va, tohex(cur), p.old, p.why))
+      bad = bad + 1
+    end
+  end
+  if bad > 0 then
+    log(string.format("fl26caps: ABORTED, %d of %d sites did not match. "
+                      .. "Nothing was written; the game is unmodified.", bad, n))
+    return
+  end
+
+  -- pass 2: write, then read back
+  local written, failed = 0, 0
+  for i = 1, n do
+    local p = patches[i]
+    local new = unhex(p.new)
+    memory.write(p.va, new)
+    local back = memory.read(p.va, #new)
+    if back == new then
+      written = written + 1
+      log(string.format("fl26caps: [%d/%d] 0x%x %s  %s", i, n, p.va, "rewritten", p.why))
+    else
+      failed = failed + 1
+      log(string.format("fl26caps: WRITE FAILED at 0x%x (%s) -- read back %s",
+                        p.va, p.why, tohex(back)))
+      break
+    end
+  end
+
+  if failed == 0 then
+    log(string.format("fl26caps: applied all %d patches -- %s", written,
+                      "nullguard20: an empty club list of a competition is not read in the day steps 0x141285730 / 0x1412874e0 (B543)"))
+  else
+    log(string.format("fl26caps: PARTIAL: %d written, %d failed. The game is now in an "
+                      .. "inconsistent state -- quit and report the addresses above.",
+                      written, failed))
+  end
+end
+
+return m
+end)()
+
+local PARTS = { { "fl26nullguard", part0 }, { "fl26nullguard2", part1 }, { "fl26nullguard4", part2 }, { "fl26nullguard5", part3 }, { "fl26nullguard7", part4 }, { "fl26nullguard8", part5 }, { "fl26nullguard9", part6 }, { "fl26nullguard10", part7 }, { "fl26nullguard11", part8 }, { "fl26nullguard12", part9 }, { "fl26nullguard13", part10 }, { "fl26nullguard14", part11 }, { "fl26nullguard15", part12 }, { "fl26nullguard16", part13 }, { "fl26nullguard17", part14 }, { "fl26nullguard18", part15 }, { "fl26nullguard19", part16 }, { "fl26nullguard20", part17 } }
 local m = {}
 function m.init(ctx)
   for _, p in ipairs(PARTS) do

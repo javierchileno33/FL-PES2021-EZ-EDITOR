@@ -36,6 +36,34 @@ def _block_span(text: str):
     return a, b + len(END)
 
 
+def without_block(data: bytes) -> bytes:
+    """fl26chain.lua as it was before the editor added its block (to recognise the module's version)."""
+    text = data.decode("utf-8", errors="surrogateescape")
+    span = _block_span(text)
+    if span:
+        text = text[:span[0]] + text[span[1]:].removeprefix("\r\n").removeprefix("\n")
+    return text.encode("utf-8", errors="surrogateescape")
+
+
+def block_of(data: bytes) -> str | None:
+    text = data.decode("utf-8", errors="replace")
+    span = _block_span(text)
+    return text[span[0]:span[1]] if span else None
+
+
+def put_block(path: str, block: str) -> None:
+    """Write the block back into a fl26chain.lua that was just updated."""
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as fh:
+        text = fh.read()
+    m = _ANCHOR.search(text)
+    if not m:
+        raise ValueError("fl26chain.lua has an unexpected layout (no 'cfg = ffi.new(...)' line).")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    block = block.replace("\r\n", "\n").replace("\n", nl)
+    with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+        fh.write(text[:m.start()] + block + nl + text[m.start():])
+
+
 def read_cups(sider_dir: str) -> list[tuple[int, int, int, int]]:
     """(cup_reg, upper_reg, lower_reg, max_clubs) of the managed block."""
     p = _path(sider_dir)
