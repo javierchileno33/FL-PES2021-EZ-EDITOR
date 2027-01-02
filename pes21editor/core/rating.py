@@ -88,6 +88,13 @@ def overall(abil, pos_rating, reg_pos: int, weak_acc: int, pos: int | None = Non
     return max(40, r)
 
 
+def fit(player, role: int) -> int:
+    """Rating of a PlayerRecord in a formation role; -1 for a keeper outfield or an outfielder in goal."""
+    if player is None or (player.reg_pos == 0) != (role == 0):
+        return -1
+    return overall(player.abil, player.pos_rating, player.reg_pos, player.weak_acc, role)
+
+
 def shift_for(level, target: float, low: int = -59, high: int = 59) -> int:
     """Amount to add to every ability so that `level(amount)` (never decreasing) lands closest to `target`.
 

@@ -330,11 +330,56 @@ class EditFile:
         self.teams[team_id] = (name, short_name)
         return True
 
-    def put_squad(self, team_id: int, squad: list[tuple[int, int]]) -> bool:
+    def _keep_eleven(self, team_id: int, squad: list[tuple[int, int]], fit) -> list[tuple[int, int]]:
+        """Squad order that keeps every starter in his formation slot when other starters left.
+
+        Removing a player moves everybody after him up one place, so the XI would end up with a bench
+        keeper as striker. Only applies when the squad is the old order minus the players who left plus
+        new ones at the end; any other order was chosen on purpose. `fit(player_id, role)` rates a player
+        for a slot; each empty slot takes the best one who is not a starter.
+        """
+        old = [pid for pid, _ in self.ordered_squad(team_id)]
+        new = {pid: (pid, num) for pid, num in squad}
+        stay = [pid for pid in old if pid in new]
+        gone = [i for i, pid in enumerate(old[:11]) if pid not in new]
+        if not gone or len(new) != len(squad) or len(squad) < 11 or [p for p, _ in squad[:len(stay)]] != stay:
+            return squad
+        eleven = [pid if pid in new else None for pid in old[:11]]
+        rest = [pid for pid, _ in squad if pid not in eleven]
+        slots = self.gp_formations[team_id][0]
+        for i in gone:
+            best = max(rest, key=lambda pid: fit(pid, slots[i].role))  # first one when equal
+            rest.remove(best)
+            eleven[i] = best
+        return [new[pid] for pid in eleven + rest]
+
+    def repair_roles(self) -> int:
+        """Captain / takers that point to an empty squad place go to a starter. Returns teams changed."""
+        changed = 0
+        for tid, gp_slot in self.gp_slots.items():
+            slot = self.squad_slots.get(tid)
+            if slot is None:
+                continue
+            ids = struct.unpack_from("<40I", self.data, R_START + slot * R_SIZE + 4)
+            size = sum(1 for pid in ids if pid)
+            at = GP_START + gp_slot * GP_SIZE
+            lineup = self.data[at + GP_LINEUP_OFF:at + GP_LINEUP_OFF + 40]
+            bad = [at + GP_ROLE_OFF + k for k in range(GP_ROLE_COUNT)
+                   if self.data[at + GP_ROLE_OFF + k] != GP_NO_ROLE
+                   and (self.data[at + GP_ROLE_OFF + k] >= 40 or not ids[self.data[at + GP_ROLE_OFF + k]])]
+            if bad and size:
+                for off in bad:
+                    self.data[off] = lineup[min(10, size - 1)]
+                changed += 1
+        return changed
+
+    def put_squad(self, team_id: int, squad: list[tuple[int, int]], fit=None) -> bool:
         slot = self.squad_slots.get(team_id)
         if slot is None:
             return False
         off = R_START + slot * R_SIZE
+        if fit is not None and team_id in self.gp_formations:
+            squad = self._keep_eleven(team_id, squad, fit)
         trimmed = squad[:40]
         ids = [pid for pid, _ in trimmed] + [0] * (40 - len(trimmed))
         nums = [num for _, num in trimmed] + [0] * (40 - len(trimmed))

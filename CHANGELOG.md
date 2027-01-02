@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17
+- **EDIT00000000: the starting XI no longer shifts when a starter leaves.** Selling or releasing a starter moved everybody after him up one place, so a club could line up with a bench goalkeeper as striker. Now the other starters keep their places and the best player of the squad for that role comes in.
+- **EDIT00000000: takers pointing to an empty squad place** (fldailyedit rejects the save for this) are given to a starter on the next save.
+- Not yet verified in game.
+
 ## 0.1.16
 - **Overall ratings are now the ones the game shows.** The editor used a plain average of a few abilities; it now uses the game's own formula (a weight per ability and position, weak foot, position bonus and a final curve). Courtois is 87 as on the FL 2027 screen (before: 92). On average goalkeepers were 6 points too high, centre-backs 4 too high and the best strikers up to 6 too low. Formula ported from [fldailyedit](https://github.com/gvoze32/fldailyedit) (MIT), and it matches the rules Epsi measured in the game with 249 test players.
 - **Rebalance team ratings** works on the new scale: the ability change is searched so the club lands on the chosen level, and a division is worth 6 points (Chilean Primera 75.3, Primera B 68.9).

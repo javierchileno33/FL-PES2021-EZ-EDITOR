@@ -5,7 +5,7 @@ import shutil
 import sys
 
 from ..config import BACKUP_DIR, CACHE_DIR, GameProfile
-from . import backup, leagueflags, menuorder, worldconf
+from . import backup, leagueflags, menuorder, rating, worldconf
 from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
@@ -337,6 +337,10 @@ class EditorSession:
         return [self.db.players[pid].name for pid in sorted(self.modified_players)
                 if pid in self.edit_file.player_slots and pid in self.db.players]
 
+    def _slot_fit(self, player_id: int, role: int) -> int:
+        """How good a player is in a formation role (used to replace a starter who left)."""
+        return rating.fit(self.db.players.get(player_id), role)
+
     def update_formation(self, team_id: int, variant: int, slots) -> None:
         self.db.set_team_formation(team_id, variant, slots)
         if self.edit_file is not None and team_id in self.edit_file.gp_formations:
@@ -416,13 +420,14 @@ class EditorSession:
 
         # Player changes are saved in Player.bin (save_livecpk); clean what older versions left here.
         self.edit_file.remove_misplaced_players(self.db.players)
+        self.edit_file.repair_roles()
         for tid in self.modified_teams:
             t = self.db.teams.get(tid)
             if t is not None:
                 self.edit_file.put_team_name(tid, t.name, t.short_name)
         for tid in self.modified_squads:
             squad = [(a.player_id, a.shirt_num) for a in self.db.team_squads.get(tid, [])]
-            self.edit_file.put_squad(tid, squad)
+            self.edit_file.put_squad(tid, squad, self._slot_fit)
         for tid, var in self.modified_tactics:
             slots = self.team_formation(tid, var)
             self.edit_file.put_gameplan_formation(tid, var, slots)

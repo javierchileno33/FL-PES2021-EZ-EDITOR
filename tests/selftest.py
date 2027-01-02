@@ -475,6 +475,18 @@ def test_edit_file_players_and_roles() -> None:
         squad[2] = (6000, 1)
         assert e.put_squad(101, squad)
         e.save()
+        # A starter leaves and the rest move up: the others keep their slot, the best fit comes in
+        e2 = ef.EditFile(path, key)
+        before = [pid for pid, _ in e2.ordered_squad(101)]
+        left = [(pid, 1) for pid in before if pid != before[4]] + [(7000, 1)]
+        assert e2.put_squad(101, left, lambda pid, role: 90 if pid == 5001 else 50)
+        after = [pid for pid, _ in e2.ordered_squad(101)]
+        assert after[:11] == before[:4] + [5001] + before[5:11] and after[-1] == 7000, after
+        chosen = [(pid, 1) for pid in reversed(before[1:])]
+        assert e2.put_squad(101, chosen, lambda pid, role: 50)
+        assert [pid for pid, _ in e2.ordered_squad(101)] == [pid for pid, _ in chosen]  # a new order is respected
+        e2.data[ef.GP_START + ef.GP_ROLE_OFF] = 39
+        assert e2.repair_roles() == 1 and e2.data[ef.GP_START + ef.GP_ROLE_OFF] == 10 and e2.repair_roles() == 0
         e = ef.EditFile(path, key)
     assert e.edited_player_count == 2
     assert bytes(e.data[ef.P_START:ef.P_START + 2 * ef.P_REC]) == bytes(real + made)
