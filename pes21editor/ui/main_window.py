@@ -11,6 +11,7 @@ import os
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QMainWindow,
@@ -163,7 +164,7 @@ class MainWindow(QMainWindow):
         _add(m_teams, "Rebalance team ratings (star level)...", self._open_rebalance)
 
         m_fix = m_tools.addMenu("Fixes")
-        _add(m_fix, "Fix starting XIs of all teams (best XI per formation)...", self._fix_starting_elevens)
+        _add(m_fix, "Best XI of all teams (best player for each position)...", self._fix_starting_elevens)
         _add(m_fix, "Fix kits of new clubs (UniformParameter.bin)...", self._fix_new_club_kits)
 
         m_mods = m_tools.addMenu("Sider modules")
@@ -302,29 +303,26 @@ class MainWindow(QMainWindow):
             self._update_title_and_status()
 
     def _fix_starting_elevens(self) -> None:
-        """Without EDIT00000000 FL 2027 fields PlayerAssignment order 0..10 as the Starting XI.
+        """Best XI for the formation of every team, in EDIT00000000 (if loaded) and PlayerAssignment.bin."""
+        from ..core import gamesync
 
-        The vanilla table is sorted by position (GK, GK, GK, CB, ...), so teams start with
-        keepers and defenders. Put each team's best XI for its formation first.
-        """
-        db = self.session.db
-        only = None
-        if self.session.edit_file is not None:
-            # Teams with a Game Plan keep it: changing their PlayerAssignment order too mixes up the XI
-            only = [tid for tid in dict.keys(db.team_squads) if tid in db.teams
-                    and tid not in self.session.edit_file.gp_slots]
-            if not only:
-                QMessageBox.information(
-                    self, "Fix starting XIs",
-                    "Nothing to fix: EDIT00000000 already holds the line-up of every team.",
-                )
-                return
-        n = db.fix_starting_elevens(only)
+        ans = QMessageBox.question(
+            self, "Best XI of all teams",
+            "Every team gets its best player for each position of its own formation, plus a bench to match. "
+            "This replaces the line-ups they have now, national teams included.\n\n"
+            "To change only one club, open its squad and press \"Best XI\".\n\nContinue with all teams?",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            n = gamesync.best_elevens(self.session)
+        finally:
+            QApplication.restoreOverrideCursor()
         self._update_title_and_status()
         QMessageBox.information(
-            self,
-            "Fix starting XIs",
-            f"{n} teams now list their best XI (by position, in formation order) and a bench with the best spare GK + defenders/midfielders/forwards matching the formation.\n\nSave to write PlayerAssignment.bin.",
+            self, "Best XI of all teams",
+            f"{n} teams changed. Formations, captains and set-piece takers stay the same.\n\nSave to apply it to the game.",
         )
 
     def _fix_new_club_kits(self) -> None:

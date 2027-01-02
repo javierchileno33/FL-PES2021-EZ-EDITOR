@@ -10,7 +10,7 @@ Shared by EZ EDITOR and EZ MISC. EDITOR (doc 24 of the knowledge repo explains e
 import copy
 import os
 
-from . import cpk, rating
+from . import cpk, lineup
 from .backup import write_atomic
 from .editfile import EditFile
 from .gamefiles import parse_sider_roots
@@ -154,6 +154,39 @@ def line_up_missing_clubs(session) -> int:
     return len(missing)
 
 
+def best_elevens(session, team_ids=None) -> int:
+    """Put the best XI for its formation in each team (default: all). Returns how many teams changed.
+
+    The formation is the one the game uses: the Game Plan in EDIT00000000, or TacticsFormation.bin for a
+    team that is not in it. A team in EDIT00000000 is marked as changed, so that saving writes the squad
+    there too: reordering only PlayerAssignment.bin mixes up its line-up (doc 05 of the knowledge repo, 15).
+    """
+    db, e = session.db, session.edit_file
+    changed = 0
+    for tid in list(dict.keys(db.team_squads) if team_ids is None else team_ids):
+        team = db.teams.get(tid)
+        if team is None or (team_ids is None and getattr(team, "is_internal_ml", False)):
+            continue
+        slots = list(session.team_formation(tid, 0))[:11]
+        if len(slots) < 11:
+            continue
+        in_edit = e is not None and tid in e.gp_slots
+        if in_edit:  # a starter the editor does not show (created in the game) keeps his place
+            slots = [s for s, (pid, _) in zip(slots, e.ordered_squad(tid)) if pid in db.players]
+        before = sorted(dict.get(db.team_squads, tid, []), key=lambda a: a.place)
+        new = db.best_eleven_for_formation(tid, slots) if slots else before
+        if [a.player_id for a in new] == [a.player_id for a in before]:
+            continue
+        for i, a in enumerate(new):
+            a.order = i
+        dict.__setitem__(db.team_squads, tid, new)
+        db.dirty_tables.add("PlayerAssignment")
+        if in_edit:
+            session.mark_squad_modified(tid)
+        changed += 1
+    return changed
+
+
 # ------------------------------------------------------------------ EDIT00000000
 def staged_edit(session) -> EditFile:
     """A copy of the session's EDIT00000000 with the pending changes, repaired and checked.
@@ -161,7 +194,7 @@ def staged_edit(session) -> EditFile:
     Raises ValueError, leaving everything as it was, when the result would be damaged.
     """
     db = session.db
-    fit = lambda pid, role: rating.fit(db.players.get(pid), role)  # noqa: E731
+    fit = lambda pid, role: lineup.score(db.players.get(pid), role)  # noqa: E731
     e = copy.deepcopy(session.edit_file)
     e.repair(db.players, fit)
     before = e.problems(db.players)

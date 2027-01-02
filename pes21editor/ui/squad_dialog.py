@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core import gamesync
 from ..core.pesdb import POSITIONS, FormationSlot
 from ..core.session import EditorSession
 from ..i18n import tr
@@ -413,6 +414,9 @@ class SquadDialog(QDialog):
         b_up.clicked.connect(lambda: self._move(-1))
         b_dn = QPushButton(tr("btn_move_down"))
         b_dn.clicked.connect(lambda: self._move(1))
+        b_best = QPushButton(tr("btn_best_xi"))
+        b_best.setToolTip(tr("tip_best_xi"))
+        b_best.clicked.connect(self._best_eleven)
         b_add = QPushButton(tr("btn_transfer_in"))
         b_add.setObjectName("Primary")
         b_add.clicked.connect(self._transfer_in)
@@ -420,7 +424,7 @@ class SquadDialog(QDialog):
         b_rem.setObjectName("Danger")
         b_rem.clicked.connect(self._remove_selected)
 
-        for b in (b_edit, b_up, b_dn, b_add, b_rem):
+        for b in (b_edit, b_up, b_dn, b_best, b_add, b_rem):
             act.addWidget(b)
         r_lay.addLayout(act)
         splitter.addWidget(right)
@@ -634,6 +638,12 @@ class SquadDialog(QDialog):
             self._active_slot_idx = target if 0 <= target < 11 else -1
             self._refresh()
             self.table.selectRow(target)
+
+    def _best_eleven(self) -> None:
+        if gamesync.best_elevens(self.session, [self.team_id]):
+            self.changed = True
+            self._active_slot_idx = -1
+            self._refresh()
 
     def _transfer_in(self) -> None:
         team = self.session.db.teams[self.team_id]

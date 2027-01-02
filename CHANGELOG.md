@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.22
+- **Best XI fixed: every team gets the best player for each position of its own formation.** It is now the combination with the highest total, counting how good each player is *in that position*. Before, a place could go to someone who never plays there because another place was filled first.
+- **It works with EDIT00000000 loaded.** It uses the formation stored in your save and writes the line-up there. In 0.1.19 and 0.1.20 it only reordered `PlayerAssignment.bin`, which scrambled the teams in the game, and 0.1.21 skipped them.
+- **New: *Best XI* button in the squad window**, for one club. *Best XI of all teams* asks first, because it replaces every line-up.
+- **When a starter leaves a club, his place goes to the best player for that position.**
+- Not yet verified in game.
+
 ## 0.1.21
 - **New clubs keep their own name.** A club cloned from a national team kept that team's name in the other languages, so a whole new league was called "Irlanda" in the game. Clones now lose those names, and also the country, coach and national-team mark. New leagues start from a club of their country instead of the first team of the list (Ireland).
 - **New clubs field their own starting XI.** EDIT00000000 has no room for them, and the game then used the line-up positions of the first team in the file: strikers at full back. On every save the editor leaves that first line-up in plain order (Ireland keeps its XI, captain and takers), and new clubs are written with the best XI for their formation.

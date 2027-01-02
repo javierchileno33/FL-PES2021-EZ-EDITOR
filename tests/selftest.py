@@ -629,8 +629,8 @@ def test_nothing_gets_damaged():
         return types.SimpleNamespace(db=sdb, edit_file=load(data), modified_teams=set(), modified_tactics=set(),
                                      modified_squads={int(k[1:]) for k in squad_ids}, team_formation=None)
 
-    real_fit = gamesync.rating.fit
-    gamesync.rating.fit = lambda player, role: 0
+    real_score = gamesync.lineup.score
+    gamesync.lineup.score = lambda player, role: 0
     try:
         # Signing a player takes him out of his old club; repeated shirt numbers are spread
         s = session(t101=squads[101] + [2017])
@@ -645,7 +645,7 @@ def test_nothing_gets_damaged():
             except ValueError as exc:
                 assert "Nothing was saved" in str(exc)
     finally:
-        gamesync.rating.fit = real_fit
+        gamesync.lineup.score = real_score
 
     # Squads shown are the save file's, in its line-up order, and stay so when something else changes
     s = session()
@@ -707,6 +707,52 @@ def test_clubs_missing_from_the_save():
     s.modified_squads.clear()
     assert gamesync.line_up_missing_clubs(s) == 1 and not s.modified_squads  # nothing left to do
     print("[OK] Clubs missing from EDIT00000000: own name and own starting XI")
+
+
+def test_best_eleven_by_position() -> None:
+    """"Best XI" (2027-01-02): players out of position, and nothing for clubs in EDIT00000000."""
+    import types
+
+    from pes21editor.core import gamesync, lineup, rating
+    from pes21editor.core.pesdb import AssignmentRecord, FormationSlot, PesDatabase
+
+    def player(pos, level, also=(), foot=0):
+        return types.SimpleNamespace(
+            abil=[level] * 25, reg_pos=pos, weak_acc=1, foot=foot,
+            pos_rating=[2 if r == pos else dict(also).get(r, 0) for r in range(13)],
+            overall=lambda: rating.overall([level] * 25, [2] * 13, pos, 1))
+
+    roles = (0, 1, 1, 3, 2, 4, 4, 7, 6, 12, 12)  # 4-2-2-2
+    slots = [FormationSlot(i, r, 10, 30 + 40 * (i % 2)) for i, r in enumerate(roles)]
+    squad = [player(0, 85), player(0, 80), player(12, 90), player(12, 88), player(12, 86), player(12, 85)]
+    squad += [player(5, 88), player(5, 87)]  # better, but they never play on the wings
+    squad += [player(r, 70) for r in (1, 1, 3, 2, 4, 4)] + [player(7, 70), player(8, 72, {6: 2}.items())]
+    got = lineup.best_eleven(squad, slots)
+    assert [squad[j].reg_pos for j in got] == [0, 1, 1, 3, 2, 4, 4, 7, 8, 12, 12] and got[0] == 0
+    assert {got[9], got[10]} == {2, 3}
+    # A place is not wasted: the only player who can also play at left back goes there, not to the centre
+    two = [player(1, 80, {2: 2}.items()), player(1, 79)]
+    assert lineup.best_eleven(two, [FormationSlot(0, 1, 10, 50), FormationSlot(1, 2, 10, 15)]) == [1, 0]
+    left = [player(1, 80), player(1, 80, foot=1)]
+    assert lineup.best_eleven(left, [FormationSlot(0, 1, 10, 63), FormationSlot(1, 1, 10, 41)]) == [0, 1]
+
+    # A club in EDIT00000000 uses the formation stored there and is saved there; a hidden starter stays
+    db = types.SimpleNamespace(
+        players=dict(enumerate(squad, 1)), teams={7: types.SimpleNamespace()}, dirty_tables=set(),
+        team_squads={7: [AssignmentRecord(i, i + 1, 7, i << 10) for i in range(len(squad))]})
+    for name in ("best_eleven_for_formation",):
+        setattr(db, name, types.MethodType(getattr(PesDatabase, name), db))
+    db._line_of = PesDatabase._line_of
+    hidden = [(1, 1), (2, 2), (3, 3), (999999, 4)] + [(i, i) for i in range(4, 17)]
+    s = types.SimpleNamespace(db=db, team_formation=lambda tid, v: slots, marked=[], edit_file=types.SimpleNamespace(
+        gp_slots={7: 0}, ordered_squad=lambda tid: hidden))
+    s.mark_squad_modified = s.marked.append
+    assert gamesync.best_elevens(s) == 1 and s.marked == [7]
+    rows = db.team_squads[7]
+    assert [a.order for a in rows] == list(range(len(squad)))
+    assert [squad[a.player_id - 1].reg_pos for a in rows[:10]] == [0, 1, 1, 2, 4, 4, 7, 8, 12, 12]  # no right back
+    assert gamesync.best_elevens(s) == 0
+    print("[OK] Best XI: the best player for each position of the club's formation")
 
 
 def test_overall_like_the_game() -> None:
@@ -905,6 +951,7 @@ if __name__ == "__main__":
     test_edit_file_players_and_roles()
     test_nothing_gets_damaged()
     test_clubs_missing_from_the_save()
+    test_best_eleven_by_position()
     test_overall_like_the_game()
     test_new_competitions_and_world_file()
     test_sider_modules_installer()

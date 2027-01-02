@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import rating
+from . import lineup, rating
 from .backup import write_atomic
 
 P_REC = 312
@@ -975,26 +975,8 @@ class PesDatabase:
         return False
 
     def order_squad_best_eleven(self, team_id: int) -> list[AssignmentRecord]:
-        """Fallback when EDIT00000000 is not loaded: match best players to formation roles."""
-        squad = list(dict.get(self.team_squads, team_id, []))
-        if len(squad) <= 11:
-            return squad
-        slots = self.team_formation(team_id, 0)
-        remaining = list(squad)
-        starters: list[AssignmentRecord] = []
-        for slot in slots[:11]:
-            if not remaining:
-                break
-            role = slot.role
-            def _score(a: AssignmentRecord) -> tuple[int, int, int]:
-                p = self.players[a.player_id]
-                exact = 1 if p.reg_pos == role else 0
-                compat = p.pos_rating[role] if 0 <= role < len(p.pos_rating) else 0
-                return (exact, compat, p.overall())
-            best = max(remaining, key=_score)
-            starters.append(best)
-            remaining.remove(best)
-        return starters + remaining
+        """Squad with the best XI of the team's own formation first."""
+        return self.best_eleven_for_formation(team_id)
 
     @staticmethod
     def _line_of(role: int) -> str:
@@ -1007,57 +989,27 @@ class PesDatabase:
             return "MID"
         return "FWD"
 
-    def best_eleven_for_formation(self, team_id: int) -> list[AssignmentRecord]:
+    def best_eleven_for_formation(self, team_id: int, slots=None) -> list[AssignmentRecord]:
         """Squad ordered as: Starting XI by formation slot, then a bench built from the formation, then the rest.
 
-        Without EDIT00000000 FL 2027 fields `PlayerAssignment` `order` 0..10 as the Starting XI, in
-        formation-slot order (the vanilla table is sorted GK, GK, GK, CB, ... so teams started with
-        keepers and defenders).
-
-        XI: every slot takes the best player *for that line* (GK / DEF / MID / FWD); a player from
-        another line is only used when the line has no one left. Bench (order 11..21): the best spare
-        GK, then as many spare defenders / midfielders / forwards as the XI has in each line (4-3-3 ->
-        4 DEF, 3 MID, 3 FWD), each line sorted by position; short lines are filled with the best
-        remaining outfielders. The rest of the squad follows grouped by position.
+        `slots` is the formation to fill (default: the team's in TacticsFormation.bin; with an EDIT00000000
+        pass the one of its Game Plan, which is what the game uses). XI: lineup.best_eleven, the best player
+        for the position of each slot. Bench (places 11..21): the best spare GK, then as many spare defenders /
+        midfielders / forwards as the XI has in each line (4-3-3 -> 4 DEF, 3 MID, 3 FWD), each line sorted by
+        position; short lines are filled with the best remaining outfielders. The rest of the squad follows
+        grouped by position.
         """
         squad = sorted(dict.get(self.team_squads, team_id, []), key=lambda a: a.place)
-        slots = self.team_formation(team_id, 0)[:11]
-        if len(squad) <= len(slots) or len(slots) < 11:
+        slots = (slots or self.team_formation(team_id, 0))[:11]
+        if len(squad) <= len(slots):
             return squad
 
         def player(a: AssignmentRecord):
             return self.players.get(a.player_id) if a.player_id in self.players else None
 
-        def fit(a: AssignmentRecord, role: int) -> int:
-            p = player(a)
-            if p is None:
-                return -1000
-            is_gk_slot, is_gk = role == 0, p.reg_pos == 0
-            if is_gk_slot != is_gk:
-                return -500
-            grade = p.pos_rating[role] if 0 <= role < len(p.pos_rating) else 0
-            same_line = self._line_of(p.reg_pos) == self._line_of(role)
-            if p.reg_pos == role:
-                return p.overall() + 3  # natural position first when ratings are close
-            if same_line:
-                return p.overall() - {2: 0, 1: 6}.get(grade, 15)
-            # other line: only when the player is rated for the slot, and far behind line players
-            return p.overall() - {2: 25, 1: 35}.get(grade, 60)
-
-        pairs = sorted(
-            ((fit(a, s.role), i, j) for i, s in enumerate(slots) for j, a in enumerate(squad)),
-            reverse=True,
-        )
-        by_slot: dict[int, AssignmentRecord] = {}
-        used: set[int] = set()
-        for _, i, j in pairs:
-            if i in by_slot or j in used:
-                continue
-            by_slot[i] = squad[j]
-            used.add(j)
-            if len(by_slot) == len(slots):
-                break
-        starters = [by_slot[i] for i in range(len(slots))]
+        picked = lineup.best_eleven([player(a) for a in squad], slots)
+        used = set(picked)
+        starters = [squad[j] for j in picked]
 
         # --- Bench: 1 GK + (DEF, MID, FWD) counts mirroring the formation ---
         need = {"DEF": 0, "MID": 0, "FWD": 0}
